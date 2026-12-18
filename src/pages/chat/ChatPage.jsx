@@ -29,6 +29,7 @@ import { cn } from '../../lib/cn'
 import toast from 'react-hot-toast'
 import { MAX_FILES, isPhoto, refusal, fmtBytes } from '../../components/chat/chatFiles'
 import { GlassSelect } from '../../components/ui/GlassSelect'
+import { dayKey as zonedDayKey, relativeDay } from '../../lib/timeZone'
 
 /**
  * Chat — direct messages, groups and channels for the organisation's own
@@ -488,17 +489,23 @@ function Conversation({ id, me, onGone }) {
       workspaceId: null, programmeId: null,
       title: conv.kind === 'DIRECT' ? null : `Call · ${conv.name}`,
       attendeeUserIds: others.map(p => p.userId),
+      timeZone: (() => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone } catch { return null } })(),
     }),
     onSuccess: (r) => {
       const x = unwrapOne(r)
       startCall(x)
       // Leave a "Join" card in the conversation for whoever comes in later.
       if (x?.meetingId) {
-        // ?join=1 so the link JOINS the call rather than just opening the
-        // meeting page — the same thing the notification's actionUrl does.
-        // Without it, whoever clicks the message in chat lands on a page and
-        // has to hunt for the Join button.
-        chatApi.send(id, `🎥 Started a video call — ${window.location.origin}/collaboration/meetings/${x.meetingId}?join=1`, [])
+        // The CALL LINK, not the meeting page: a link works for anyone in the
+        // chat — including people added after the call started, who were not
+        // on its invite list — and its card shows "Live · 3 in" and then
+        // "Ended · 12 min" instead of meeting statuses.
+        collabApi.callLink(x.meetingId)
+          .then(l => {
+            const path = unwrapOne(l)?.path
+            const link = path ? `${window.location.origin}${path}` : `${window.location.origin}/collaboration/meetings/${x.meetingId}?join=1`
+            return chatApi.send(id, `🎥 Started a call — ${link}`, [])
+          })
           .then(m => appendMine(one(m))).catch(() => {})
       }
     },
@@ -1675,7 +1682,8 @@ function initials(name) {
   const parts = String(name || '?').replace(/\(you\)/, '').trim().split(/\s+/)
   return ((parts[0]?.[0] || '') + (parts.length > 1 ? parts[parts.length - 1][0] : '')).toUpperCase() || '?'
 }
-const dayKey = (s) => new Date(s).toDateString()
+// Days on the person's clock (lib/timeZone), so the "Today" divider turns at their midnight.
+const dayKey = (s) => zonedDayKey(new Date(s))
 /** "A, B and 3 others" */
 function namesList(names) {
   if (names.length <= 3) return names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`
@@ -1704,9 +1712,8 @@ function highlightText(text, q) {
   )
 }
 function dayLabel(s) {
-  const d = new Date(s), t = new Date()
-  const y = new Date(t); y.setDate(t.getDate() - 1)
-  if (d.toDateString() === t.toDateString()) return 'Today'
-  if (d.toDateString() === y.toDateString()) return 'Yesterday'
+  const d = new Date(s)
+  const rel = relativeDay(d)
+  if (rel === 'Today' || rel === 'Yesterday') return rel
   return d.toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' })
 }

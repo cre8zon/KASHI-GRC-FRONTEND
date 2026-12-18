@@ -42,6 +42,7 @@ import {
   Flag, UserPlus, Eye, RefreshCw, Download, Clock, ListChecks,
 } from 'lucide-react'
 import { assessmentsApi } from '../../api/assessments.api'
+import { fromZonedInput } from '../../lib/timeZone'
 import { reviewApi }      from '../../api/review.api'
 import { workflowsApi }   from '../../api/workflows.api'
 import api               from '../../config/axios.config'
@@ -484,7 +485,10 @@ function RemediationModal({ questionText, questionInstanceId, assessmentId, onCl
     mutationFn: () => reviewApi.requestRemediation(assessmentId, questionInstanceId, {
       severity, description: description.trim(),
       expectedEvidence: expected.trim() || undefined,
-      dueDate: dueDate || undefined,
+      // The server reads this as a UTC wall-clock time (LocalDateTime.parse),
+      // so send the picked moment in UTC — a bare "10:00" was stored as 10:00
+      // UTC, 15:30 in India.
+      dueDate: dueDate ? fromZonedInput(dueDate).replace(/\.\d{3}Z$/, '').replace(/Z$/, '') : undefined,
     }),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['action-items-entity', 'QUESTION_RESPONSE', questionInstanceId] })

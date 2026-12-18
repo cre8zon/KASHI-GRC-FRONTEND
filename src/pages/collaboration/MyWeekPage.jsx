@@ -8,7 +8,7 @@ import { Card, CardHeader, CardBody } from '../../components/ui/Card'
 import { Button } from '../../components/ui/Button'
 import { Skeleton } from '../../components/ui/EmptyState'
 import { STATUS_LABEL, fmtDate, health } from '../../components/collab/PlanBoard'
-import { MeetingRow } from '../../components/collab/Meetings'
+import { MeetingRow, collapseSeries } from '../../components/collab/Meetings'
 import { fmtDue } from '../../components/collab/WorkspaceRequestsTab'
 import { cn } from '../../lib/cn'
 import { useFitToViewport } from '../../hooks/useFitToViewport'
@@ -41,7 +41,7 @@ function ListCard({ title, subtitle, children }) {
 }
 
 /**
- * Collaboration › My week — across every workspace I can see in this
+ * Collaboration › My work (the route stays /my-week) — across every workspace I can see in this
  * organisation: the plan items I own that are due in the next 14 days or
  * overdue, the milestones coming up, my meetings in the next 14 days, requests
  * waiting on me and answers waiting for my review.
@@ -63,7 +63,13 @@ export default function MyWeekPage() {
     queryFn: () => collabApi.myWeekExtras(),
   })
   const extras = unwrapOne(xRaw) || {}
-  const meetings = (Array.isArray(extras.meetings) ? extras.meetings : []).filter(m => m.status !== 'CANCELLED')
+  // A repeating meeting is one row (its next date, "n to go"), as on Meetings —
+  // a weekday stand-up otherwise filled the card with ten copies of itself.
+  const meetings = collapseSeries((Array.isArray(extras.meetings) ? extras.meetings : [])
+    .filter(m => m.status !== 'CANCELLED')
+    .sort((a, b) => new Date(a.startsAt) - new Date(b.startsAt)))
+    // The count would only cover these 14 days, so it is left off.
+    .map(m => (m.seriesRef ? { ...m, seriesLeft: undefined } : m))
   const assigned = Array.isArray(extras.assigned) ? extras.assigned : []
   const toReview = Array.isArray(extras.toReview) ? extras.toReview : []
   const openRequest = (r) => navigate(`/collaboration/workspaces/${r.workspaceId}?tab=requests&request=${r.id}`)
@@ -73,7 +79,7 @@ export default function MyWeekPage() {
   const gridH = useFitToViewport(gridRef, { min: 460, disabled: !wide, deps: [isLoading, xLoading] })
 
   return (
-    <PageLayout title="My week" subtitle="Your plan items, meetings and requests for the next 14 days, and anything overdue"
+    <PageLayout title="My work" subtitle="Your plan items, milestones, meetings and requests for the next 14 days, and anything overdue"
       actions={<Button variant="ghost" size="sm" icon={RefreshCw} onClick={() => { refetch(); xRefetch() }} />}>
       <div ref={gridRef} className="px-6 pb-6 grid gap-4 xl:grid-cols-2 xl:grid-rows-2"
         style={gridH ? { height: gridH } : undefined}>

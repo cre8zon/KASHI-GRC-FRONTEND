@@ -30,6 +30,7 @@ import { formatDate } from '../../utils/format'
 import api from '../../config/axios.config'
 import toast from 'react-hot-toast'
 import { GlassSelect } from '../ui/GlassSelect'
+import { addDaysZoned, dayKey, startOfDayZoned, wallParts } from '../../lib/timeZone'
 
 // ═══════════════════════════════════════════════════════════════════════════════
 // 1. LIST PAGE TEMPLATE
@@ -325,10 +326,10 @@ export function CalendarTimelineTemplate({ sources = [], onItemClick }) {
   const weeks = useMemo(() => {
     const groups = {}
     allItems.forEach(item => {
+      // Weeks (Sunday first) on the person's calendar, not the computer's.
       const d = new Date(item.date)
-      const weekStart = new Date(d)
-      weekStart.setDate(d.getDate() - d.getDay())
-      const key = weekStart.toISOString().split('T')[0]
+      const weekStart = startOfDayZoned(addDaysZoned(d, -wallParts(d).weekday))
+      const key = dayKey(weekStart)
       if (!groups[key]) groups[key] = { weekStart, items: [] }
       groups[key].items.push(item)
     })

@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query'
 import { Check, CheckCheck, Clock, X } from 'lucide-react'
 import { chatApi, list } from '../../api/chat.api'
 import { cn } from '../../lib/cn'
+import { relativeDay } from '../../lib/timeZone'
 
 /**
  * Sent / delivered / read, per message, with an info panel that gives the real
@@ -70,10 +71,9 @@ const fmt = (iso) => {
   const d = new Date(iso)
   if (Number.isNaN(d.getTime())) return null
   const time = d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })
-  const today = new Date()
-  if (d.toDateString() === today.toDateString()) return time
-  const y = new Date(today); y.setDate(today.getDate() - 1)
-  if (d.toDateString() === y.toDateString()) return `Yesterday ${time}`
+  const rel = relativeDay(d)
+  if (rel === 'Today') return time
+  if (rel === 'Yesterday') return `Yesterday ${time}`
   return `${d.toLocaleDateString(undefined, { day: 'numeric', month: 'short' })} ${time}`
 }
 

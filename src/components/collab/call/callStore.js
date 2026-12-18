@@ -27,7 +27,14 @@ import { openTab, closeTab, activateTab, setCallLock } from '../../../store/slic
  * come back within a second or two; screen sharing has to be started again
  * (browsers only allow it on a click).
  *
- *   startCall({ url, token, room, title, meetingId }, { focus })
+ * ── BEFORE CONNECTING ────────────────────────────────────────────────────────
+ * Every join you start yourself first shows a device check in the call tab
+ * (prejoin): camera preview, microphone, which devices — like Meet's green
+ * room. Nothing connects until "Join now" (confirmJoin). A rejoin after a
+ * reload skips it and comes back exactly as you were.
+ *
+ *   startCall({ url, token, room, title, meetingId }, { focus, prejoin })
+ *   confirmJoin(choices)            from the device check: connect now
  *   endCall()                       leave
  *   joinMeetingCall(meetingId)      ask the server for a token, then join
  *   joinRoomCall(roomId)
@@ -36,7 +43,7 @@ import { openTab, closeTab, activateTab, setCallLock } from '../../../store/slic
 const CALL_ROUTE = '/call'
 const PERSIST_KEY = 'kashi_call'
 
-let state = { active: false, slot: null, miniHidden: false, rejoining: false }
+let state = { active: false, slot: null, miniHidden: false, rejoining: false, prejoin: false, choices: null }
 const listeners = new Set()
 const emit = () => listeners.forEach(l => l())
 const set = (patch) => { state = { ...state, ...patch }; emit() }
@@ -81,25 +88,45 @@ export function showCallTab() {
 }
 
 // ── start / end ──────────────────────────────────────────────────────────────
-export function startCall({ url, token, room, title, meetingId }, { focus = true, micOn = false } = {}) {
+export function startCall({ url, token, room, title, meetingId }, { focus = true, micOn = false, prejoin = true } = {}) {
   if (!url || !token) { toast.error('The call could not be started'); return }
   set({
     active: true, url, token, room, title, meetingId: meetingId ?? null,
-    key: Date.now(), miniHidden: false, rejoining: false, micOn,
+    key: Date.now(), miniHidden: false, rejoining: false, micOn, prejoin, choices: null,
   })
-  if (meetingId != null) persist({ meetingId, title, micOn })
-  if (focus || !hasCallTab()) showCallTab()
+  if (meetingId != null && !prejoin) persist({ meetingId, title, micOn })
+  // The device check is shown in the call tab, so it always comes to the front.
+  if (focus || prejoin || !hasCallTab()) showCallTab()
   store.dispatch(setCallLock(true))          // the call tab now stays put until Leave
+}
+
+/**
+ * From the device check: connect with these choices
+ * ({ audioEnabled, videoEnabled, audioDeviceId, videoDeviceId }).
+ */
+export function confirmJoin(choices) {
+  if (!state.active) return
+  const micOn = !!choices?.audioEnabled
+  set({ prejoin: false, choices: choices || null, micOn, key: Date.now() })
+  if (state.meetingId != null) persist({ meetingId: state.meetingId, title: state.title, micOn })
 }
 
 export function endCall() {
   const wasActive = state.active
-  set({ active: false, url: null, token: null, room: null, title: null, meetingId: null, miniHidden: false, rejoining: false })
+  const leftMeeting = state.meetingId
+  set({ active: false, url: null, token: null, room: null, title: null, meetingId: null, miniHidden: false, rejoining: false, prejoin: false, choices: null })
   store.dispatch(setCallLock(false))         // before closing the tab: the lock would refuse it
   if (unloading) return                     // a reload: keep it, the next page rejoins
   persist(null)
   const t = findCallTab()
   if (wasActive && t) store.dispatch(closeTab(t.id))
+  // Tell the server: if nobody is left the call ends now (not at the next
+  // two-minute check), and an unanswered one becomes a missed call — which
+  // also stops the other person's phone ringing. A short pause lets the call
+  // server drop us first; failures are harmless, the check catches it.
+  if (wasActive && leftMeeting) {
+    setTimeout(() => { collabApi.leftCall(leftMeeting).catch(() => {}) }, 1200)
+  }
 }
 
 export const setMiniHidden = (miniHidden) => set({ miniHidden })
@@ -166,7 +193,7 @@ export async function rejoinAfterReload() {
   set({ rejoining: true, title: saved.title })
   try {
     const r = unwrapOne(await collabApi.joinMeeting(saved.meetingId))
-    startCall({ ...r, title: saved.title || r.title, meetingId: r.meetingId ?? saved.meetingId }, { focus: false, micOn: !!saved.micOn })
+    startCall({ ...r, title: saved.title || r.title, meetingId: r.meetingId ?? saved.meetingId }, { focus: false, micOn: !!saved.micOn, prejoin: false })
     toast('Back in the call. Share your screen again if you were presenting.', { id: 'call-rejoined', icon: '📞' })
   } catch (e) {
     persist(null)

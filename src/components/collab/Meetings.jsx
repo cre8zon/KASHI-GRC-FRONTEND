@@ -1,6 +1,6 @@
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { useQuery, useMutation } from '@tanstack/react-query'
-import { Calendar, ExternalLink, Users, Plus, X, Video, Phone } from 'lucide-react'
+import { Calendar, ExternalLink, Users, Plus, X, Video, Phone, Repeat, Globe2, Check, HelpCircle } from 'lucide-react'
 import { collabApi, unwrapList, unwrapOne, errMsg } from '../../api/collab.api'
 import { Button } from '../ui/Button'
 import { Badge } from '../ui/Badge'
@@ -12,53 +12,45 @@ import { copyInviteLink } from './call/CallControls'
 import { RoomsPanel } from './Rooms'
 import { PeopleMultiSelect } from './PeopleMultiSelect'
 import { GlassSelect } from '../ui/GlassSelect'
+import { appZone, allZones, toZonedInput, fromZonedInput, wallParts, zonedMoment, zoneLabel as zoneLabelOf } from '../../lib/timeZone'
 
 /**
- * Collaboration meetings — shared pieces: the list row, the schedule / edit
- * form, and labels. The call itself is a link (Teams, Zoom, Meet …) for now.
+ * Collaboration meetings — shared pieces: labels and time helpers, the list
+ * row, the schedule / edit form, Call now, and the workspace Meetings tab.
  * Who may schedule, who can be invited and who runs a meeting are decided by
  * the server (CollabMeetingService); the UI shows what it is told.
+ *
+ * Meetings and calls are different things:
+ *   a MEETING is scheduled — Scheduled → Held / Cancelled, with an agenda;
+ *   a CALL (kind CALL: Call now, a chat call, a room drop-in) is Live until the
+ *   last person leaves, then Ended with a duration. Calls stay out of the
+ *   meeting agenda unless someone wrote notes on them.
  */
 export const KIND_LABEL = {
-  OPENING: 'Opening', WALKTHROUGH: 'Walkthrough', STATUS: 'Status',
-  CLOSING: 'Closing', INTERNAL: 'Internal', OTHER: 'Meeting',
+  // Nouns, because rows read "10:00 · Status call · Internal" — a bare
+  // "Status · Internal" looked like two field labels.
+  OPENING: 'Opening meeting', WALKTHROUGH: 'Walkthrough', STATUS: 'Status call',
+  CLOSING: 'Closing meeting', INTERNAL: 'Internal meeting', OTHER: 'Meeting', CALL: 'Call',
 }
+/** Kinds a person can pick in the form — CALL is made by Call now, not chosen. */
+const PICKABLE_KINDS = ['OPENING', 'WALKTHROUGH', 'STATUS', 'CLOSING', 'INTERNAL', 'OTHER']
 export const PROVIDER_LABEL = { EMBEDDED: 'KashiGuard call', NONE: 'No link', TEAMS: 'Teams', ZOOM: 'Zoom', MEET: 'Google Meet', OTHER: 'Link' }
+export const RESPONSE_LABEL = { ACCEPTED: 'Going', TENTATIVE: 'Maybe', DECLINED: 'Not going' }
+
+export const isCall = (m) => m?.kind === 'CALL' || !!m?.isCall
+
 /**
- * Can this call be joined right now? The SERVER decides; this just reads it.
- *
- * -- WHY THIS STOPPED BEING CLOCK ARITHMETIC -----------------------------
- *
- * It used to be:
- *
- *   m.inApp && m.status === 'SCHEDULED'
- *     && new Date(m.endsAt || m.startsAt).getTime() + 2h >= Date.now()
- *
- * which compares a time the SERVER wrote against the BROWSER's clock, using a
- * value that carries no timezone. startsAt/endsAt are LocalDateTime on the
- * backend, so they arrive as a bare "2026-10-08T10:52:00" and new Date() reads
- * that as browser-local.
- *
- * A meeting you scheduled yourself survives this, because your own browser
- * wrote that wall-clock string and reads the same one back. An ad-hoc call does
- * not: callNow stamps it with the server's clock. On a UTC server with IST
- * users, endsAt looks 5h30m in the past, blows straight through the two-hour
- * grace, and this returned false the instant the "join now" notification was
- * clicked — no button, no error, nothing. Exactly the reported symptom, and
- * exactly why scheduled meetings seemed fine.
- *
- * The server compares its own now against its own endsAt, which is arithmetic
- * that cannot be wrong, and it applies the same rule it uses when actually
- * issuing the LiveKit token — so the button and the endpoint can no longer
- * disagree about whether you may join.
- *
- * The fallback keeps old cached payloads working until `joinable` is present,
- * and is deliberately permissive: a wrongly shown Join button gets a clear
- * error from the server, while a wrongly hidden one is a dead end.
+ * "Join" belongs on a row only while the call is on: the SERVER says so
+ * (joinable — from 15 minutes before a meeting until two hours after it, or
+ * while a call is live). Comparing timestamps here would compare the server's
+ * clock with the browser's. The fallback keeps old cached payloads working.
  */
 export const callOpen = (m) => (m?.joinable !== undefined
   ? !!m.joinable
   : !!m?.inApp && m?.status !== 'CANCELLED')
+/** May the call be entered at all — early included (the meeting page offers "Join early"). */
+export const canEnter = (m) => (m?.canJoin !== undefined ? !!m.canJoin : callOpen(m))
+
 /** Whether in-app calls are available here, and whether the caller may start one. */
 export function useCallOptions() {
   const { data } = useQuery({ queryKey: ['collab-call-options'], queryFn: () => collabApi.callOptions(), staleTime: 5 * 60e3 })
@@ -69,6 +61,15 @@ export const MEETING_STATUS = {
   HELD:      { label: 'Held',      color: 'green' },
   CANCELLED: { label: 'Cancelled', color: 'gray' },
 }
+
+/**
+ * The zone the person reads times in — their profile's (lib/timeZone), which
+ * is usually the computer's. Sent with every time we save, so the server
+ * knows which clock "10:00" was meant on and steps repeats on that clock.
+ */
+export const localZone = () => appZone()
+/** "Kolkata (GMT+5:30)" — the viewer's zone, for labels. */
+export const zoneLabel = (z) => zoneLabelOf(z || appZone())
 
 export const fmtDateTime = (s) => {
   if (!s) return '—'
@@ -81,50 +82,39 @@ export const fmtTime = (s) => {
   const d = new Date(s)
   return isNaN(d) ? '' : d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })
 }
-/** A Date as the "YYYY-MM-DDTHH:MM" a datetime-local input wants, in LOCAL time. */
-const pad2 = (n) => String(n).padStart(2, '0')
-export const toLocalInput = (d) =>
-  `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}T${pad2(d.getHours())}:${pad2(d.getMinutes())}`
-
-/**
- * Server timestamp -> the value a datetime-local input shows.
- *
- * It used to be String(s).slice(0, 16) — pure string truncation, which worked
- * only because the server sent a bare wall clock and the browser posted one
- * back. Now that timestamps carry their offset, slicing would show the SERVER's
- * wall clock in the box: edit a 2pm meeting from Delhi and the field would read
- * 08:30. Parse it to a real instant and render it where the viewer is.
- *
- * The slice is kept as the fallback for a value with no offset, so the form
- * still behaves if it meets an older payload.
- */
-const toInput = (s) => {
-  if (!s) return ''
-  const d = new Date(s)
-  return isNaN(d) ? String(s).slice(0, 16) : toLocalInput(d)
+/** "in 25 min", "in 3 h", "tomorrow", "in 4 days" — how far off a start is. Null once it has started. */
+export const startsIn = (s) => {
+  const t = new Date(s).getTime()
+  if (isNaN(t)) return null
+  const min = Math.round((t - Date.now()) / 60000)
+  if (min <= 0) return null
+  if (min < 60) return `in ${min} min`
+  if (min < 24 * 60) return `in ${Math.round(min / 60)} h`
+  const days = Math.round(min / (24 * 60))
+  return days === 1 ? 'tomorrow' : `in ${days} days`
+}
+export const fmtDuration = (min) => {
+  if (min == null) return ''
+  return min < 60 ? `${min} min` : `${Math.floor(min / 60)} h${min % 60 ? ` ${min % 60} min` : ''}`
 }
 
 /**
- * The value from a datetime-local input -> what we send.
- *
- * The input gives a bare wall clock with no zone. Sending it as-is meant the
- * server read those digits in ITS zone, so "2pm" became 2pm UTC — 19:30 for an
- * IST user. Converting to an ISO instant first states the moment the person
- * actually picked, and the server converts it to its own clock on arrival.
+ * A moment as the "YYYY-MM-DDTHH:MM" a datetime-local input wants — on the
+ * chosen clock (the person's zone, or the zone picked for this meeting), not
+ * the computer's. And back: what they typed, read on that clock, as an ISO
+ * instant for the server.
  */
-const fromInput = (v) => {
-  if (!v) return null
-  const d = new Date(v)        // a bare wall clock is parsed as LOCAL — what the person meant
-  return isNaN(d) ? v : d.toISOString()
-}
+export const toLocalInput = (d, z) => toZonedInput(d, z || appZone())
+const toInput = (s, z) => (s ? toZonedInput(s, z || appZone()) : '')
+export const fromInput = (v, z) => fromZonedInput(v, z || appZone())
 const SIDE_LABEL = { CLIENT: 'Organisation', FIRM: 'Audit firm' }
 
-/** One meeting in a list. */
 const RULE_LABEL = { DAILY: 'Every day', WEEKDAYS: 'Every weekday', WEEKLY: 'Every week' }
 /** "Every weekday until 5 Nov" — from seriesRule "WEEKDAYS|2026-11-05"; "Repeats" for older series. */
 export function seriesLabel(m) {
-  if (!m?.repeats) return ''
-  const [rule, until] = String(m.seriesRule || '').split('|')
+  const raw = m?.seriesRule || m?.rule
+  if (!m?.repeats && !raw) return ''
+  const [rule, until] = String(raw || '').split('|')
   const base = RULE_LABEL[rule] || 'Repeats'
   return until ? `${base} until ${new Date(until + 'T00:00:00').toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}` : base
 }
@@ -140,34 +130,85 @@ export function collapseSeries(list) {
     .map(m => (m.seriesRef && m.seriesLeft == null ? { ...m, seriesLeft: left[m.seriesRef] } : m))
 }
 
+/** Save the meeting as an .ics file ("Add to calendar"). */
+export async function downloadIcs(m) {
+  try {
+    const r = await collabApi.meetingIcs(m.id)
+    const blob = r?.data instanceof Blob ? r.data : new Blob([r?.data || ''], { type: 'text/calendar' })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = `${String(m.title || 'meeting').replace(/[^\w\- ]+/g, '').trim() || 'meeting'}.ics`
+    document.body.appendChild(a)
+    a.click()
+    a.remove()
+    setTimeout(() => URL.revokeObjectURL(url), 2000)
+  } catch (e) {
+    toast.error(errMsg(e, 'Could not get the calendar file'))
+  }
+}
+
+/** "Live · 3 in", or "Ended · 12 min" for a call. */
+export function LiveBadge({ m, className }) {
+  if (isCall(m) && m.callState === 'MISSED') {
+    return <span className={cn('text-[11px] font-medium text-status-fail-fg whitespace-nowrap', className)}>Not answered</span>
+  }
+  if (isCall(m) && m.callState === 'ENDED') {
+    return <span className={cn('text-[11px] text-text-muted whitespace-nowrap', className)}>Ended{m.durationMinutes ? ` · ${fmtDuration(m.durationMinutes)}` : ''}</span>
+  }
+  const n = m?.liveCount
+  if (!callOpen(m) || (!isCall(m) && !n)) return null
+  return (
+    <span className={cn('inline-flex items-center gap-1 text-[11px] font-medium text-status-pass-fg whitespace-nowrap', className)}>
+      <span className="w-1.5 h-1.5 rounded-full bg-status-pass-fg animate-pulse" aria-hidden />
+      Live{n ? ` · ${n} in` : ''}
+    </span>
+  )
+}
+
+/** One meeting (or call) in a list. */
 export function MeetingRow({ m, onOpen, showWorkspace }) {
-  const st = MEETING_STATUS[m.status] || MEETING_STATUS.SCHEDULED
-  const upcoming = m.status === 'SCHEDULED' && new Date(m.endsAt || m.startsAt) >= new Date()
+  const call = isCall(m)
+  const live = callOpen(m)
+  const upcoming = m.status === 'SCHEDULED' && !live && new Date(m.endsAt || m.startsAt) >= new Date()
+  // A date that has passed is no longer "Scheduled". Nobody joined an in-app
+  // one (joining marks it Held); for Teams/Zoom/none we cannot tell, so it is
+  // just over.
+  const st = m.status === 'SCHEDULED' && !upcoming && !live
+    ? (m.inApp ? { label: 'Not held', color: 'gray' } : { label: 'Ended', color: 'gray' })
+    : MEETING_STATUS[m.status] || MEETING_STATUS.SCHEDULED
   const series = m.repeats && m.seriesLeft != null
+  const soon = upcoming ? startsIn(m.startsAt) : null
   return (
     <div role="button" tabIndex={0} onClick={onOpen} onKeyDown={e => { if (e.key === 'Enter') onOpen() }}
-      className="w-full text-left px-4 py-2.5 border-b border-border-subtle last:border-0 hover:bg-surface-overlay/50 flex items-center gap-3 cursor-pointer">
-      <div className="w-14 shrink-0 text-center">
+      className={cn('w-full text-left px-4 py-2.5 border-b border-border-subtle last:border-0 hover:bg-surface-overlay/50 flex items-center gap-3 cursor-pointer',
+        live && 'bg-status-pass-bg/40')}>
+      <div className="w-12 shrink-0 text-center">
         {series && <p className="text-[9px] uppercase tracking-wide text-brand-ink font-semibold">Next</p>}
         <p className="text-[10px] uppercase text-text-muted">{new Date(m.startsAt).toLocaleDateString(undefined, { month: 'short' })}</p>
-        <p className="text-lg leading-5 font-semibold text-text-primary">{new Date(m.startsAt).getDate()}</p>
+        <p className="text-lg leading-5 font-semibold text-text-primary">{wallParts(m.startsAt).day}</p>
       </div>
       <div className="min-w-0 flex-1">
-        <p className={cn('text-sm truncate', m.status === 'CANCELLED' ? 'line-through text-text-muted' : 'text-text-primary')}>{m.title}</p>
+        <p className={cn('text-sm truncate flex items-center gap-1.5', m.status === 'CANCELLED' ? 'line-through text-text-muted' : 'text-text-primary')}>
+          {call && <Phone size={12} className="shrink-0 text-text-muted" />}
+          {m.repeats && <Repeat size={12} className="shrink-0 text-text-muted" />}
+          <span className="truncate">{m.title}</span>
+        </p>
         <p className="text-[11px] text-text-muted truncate">
-          {fmtTime(m.startsAt)}{m.endsAt ? `–${fmtTime(m.endsAt)}` : ''} · {KIND_LABEL[m.kind] || m.kind}
+          {fmtTime(m.startsAt)}{m.endsAt && !call ? `–${fmtTime(m.endsAt)}` : ''}
+          {!call && ` · ${KIND_LABEL[m.kind] || m.kind}`}
           {showWorkspace ? ` · ${m.workspaceName || 'Internal'}` : ''}
           {m.roomName ? ` · ${m.roomName} room` : ''}
           {m.repeats ? ` · ${seriesLabel(m)}${series ? ` · ${m.seriesLeft} to go` : ''}` : ''}
           {' · '}<Users size={10} className="inline -mt-0.5" /> {(m.attendees || []).length}
+          {m.myResponse ? ` · ${RESPONSE_LABEL[m.myResponse]}` : ''}
         </p>
       </div>
       <div className="flex items-center gap-2 shrink-0">
-        {callOpen(m) && (
-          <button type="button" onClick={e => { e.stopPropagation(); joinMeetingCall(m.id) }}
-            className="inline-flex items-center gap-1 text-xs font-medium text-brand-ink hover:underline">
-            <Video size={12} /> Join
-          </button>
+        <LiveBadge m={m} />
+        {soon && <span className="text-[11px] text-text-secondary whitespace-nowrap">{soon}</span>}
+        {live && (
+          <Button size="xs" icon={Video} onClick={e => { e.stopPropagation(); joinMeetingCall(m.id) }}>Join</Button>
         )}
         {!m.inApp && upcoming && m.joinUrl && (
           <a href={m.joinUrl} target="_blank" rel="noopener noreferrer" onClick={e => e.stopPropagation()}
@@ -175,8 +216,66 @@ export function MeetingRow({ m, onOpen, showWorkspace }) {
             <ExternalLink size={12} /> Join
           </a>
         )}
-        <Badge label={st.label} colorTag={st.color} />
+        {!call && !live && (m.status !== 'SCHEDULED' || !soon) && <Badge label={st.label} colorTag={st.color} />}
       </div>
+    </div>
+  )
+}
+
+/** Going / Maybe / Not going, for the person viewing an invitation. */
+export function RsvpBar({ m, onChanged }) {
+  const { mutate, isPending, variables } = useMutation({
+    mutationFn: (response) => collabApi.respond(m.id, response),
+    onSuccess: (r, response) => { toast.success(response === 'DECLINED' ? 'Declined — the organiser is told' : 'Answer saved'); onChanged?.(unwrapOne(r)) },
+    onError: (e) => toast.error(errMsg(e, 'Could not save your answer')),
+  })
+  const opts = [['ACCEPTED', 'Going', Check], ['TENTATIVE', 'Maybe', HelpCircle], ['DECLINED', 'Not going', X]]
+  return (
+    <div className="flex items-center gap-2 flex-wrap">
+      <span className="text-xs text-text-secondary">Going?</span>
+      <div className="inline-flex rounded-ctl border border-border overflow-hidden">
+        {opts.map(([k, label, Icon]) => (
+          <button key={k} type="button" disabled={isPending} onClick={() => mutate(k)}
+            className={cn('h-7 px-2.5 text-xs inline-flex items-center gap-1 border-r border-border last:border-0 transition-colors',
+              m.myResponse === k ? 'bg-brand-500 text-brand-on font-medium' : 'text-text-secondary hover:bg-surface-overlay',
+              isPending && variables === k && 'opacity-60')}>
+            <Icon size={12} /> {label}
+          </button>
+        ))}
+      </div>
+    </div>
+  )
+}
+
+const REPEATS = [['NONE', 'Does not repeat'], ['WEEKDAYS', 'Every weekday (Mon–Fri)'], ['DAILY', 'Every day'], ['WEEKLY', 'Every week']]
+const inAMonth = () => { const d = new Date(); d.setMonth(d.getMonth() + 1); return toLocalInput(d).slice(0, 10) }
+
+/**
+ * Which clock a meeting's times are on. Not a question every time: it is the
+ * person's own zone, shown as a line, with "Change" for the rare meeting
+ * planned on someone else's hours (an auditor's office in Dubai). The typed
+ * times stay as typed and are read on the new clock — "10:00" means 10:00
+ * there. Invitees always see it on their own clocks.
+ */
+function MeetingZone({ value, onChange }) {
+  const [open, setOpen] = useState(false)
+  const z = value || appZone()
+  const mine = z === appZone()
+  const zones = useMemo(() => allZones(), [])
+  return (
+    <div className="-mt-1">
+      <p className="text-[11px] text-text-muted flex items-center gap-1 flex-wrap">
+        <Globe2 size={11} /> {mine ? 'Your time zone' : 'Time zone'}: <span className="text-text-secondary">{zoneLabel(z)}</span>
+        <button type="button" onClick={() => setOpen(o => !o)} className="text-brand-ink hover:underline ml-1">{open ? 'Done' : 'Change'}</button>
+        {!mine && <button type="button" onClick={() => { onChange(appZone()); setOpen(false) }} className="text-brand-ink hover:underline ml-1">Use mine</button>}
+        <span className="ml-1">· Invitees see it on their own clocks.</span>
+      </p>
+      {open && (
+        <GlassSelect value={z} onChange={e => onChange(e.target.value)}
+          className="mt-1.5 w-full h-8 rounded-ctl border border-border bg-surface-raised px-2 text-xs text-text-primary">
+          {zones.map(x => <option key={x} value={x}>{zoneLabel(x)}</option>)}
+        </GlassSelect>
+      )}
     </div>
   )
 }
@@ -185,34 +284,58 @@ export function MeetingRow({ m, onOpen, showWorkspace }) {
  * Schedule a meeting, or edit one (meeting = existing record).
  * workspaceId fixes the workspace (from a workspace tab); without it the
  * caller picks a workspace or "Internal" from the options the server returns.
+ *
+ * Moving the start moves the end with it (the length is kept), times are in
+ * the viewer's zone (shown), a new meeting can repeat, link to an engagement
+ * and go out as a calendar invitation; editing one date of a repeating
+ * meeting can move the later dates too.
  */
-export function MeetingFormModal({ open, onClose, meeting, workspaceId, onSaved }) {
+export function MeetingFormModal({ open, onClose, meeting, workspaceId, onSaved, initialStart }) {
   const isNew = !meeting?.id
   const calls = useCallOptions()
   const [form, setForm] = useState(null)
   const [key, setKey] = useState(null)
-  const token = open ? (meeting?.id ?? 'new') : null
+  // initialStart: a slot picked on the week view — the form opens at that time.
+  const picked = initialStart ? new Date(initialStart) : null
+  const token = open ? (meeting?.id ?? `new-${picked && !isNaN(picked) ? picked.getTime() : ''}`) : null
   if (token !== key) {
     setKey(token)
-    const start = new Date(); start.setDate(start.getDate() + 1); start.setHours(10, 0, 0, 0)
-    const pad = (n) => String(n).padStart(2, '0')
-    const local = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`
+    // A meeting being edited keeps the zone it was planned in; a new one uses
+    // the person's. Default start: tomorrow 10:00 on that clock.
+    const zone = (meeting?.id && meeting.timeZone) || appZone()
+    const today = wallParts(new Date(), zone)
+    const start = picked && !isNaN(picked) ? picked : zonedMoment(today.year, today.month, today.day + 1, 10, 0, zone)
     const end = new Date(start.getTime() + 60 * 60 * 1000)
     setForm(meeting?.id ? {
+      timeZone: zone,
       workspaceId: meeting.workspaceId ? String(meeting.workspaceId) : '',
       programmeId: meeting.programmeId ? String(meeting.programmeId) : '',
+      engagementId: meeting.engagementId ? String(meeting.engagementId) : '',
       title: meeting.title || '', kind: meeting.kind || 'OTHER',
-      startsAt: toInput(meeting.startsAt), endsAt: toInput(meeting.endsAt),
+      startsAt: toInput(meeting.startsAt, zone), endsAt: toInput(meeting.endsAt, zone),
       provider: meeting.provider || 'NONE', joinUrl: meeting.joinUrl || '',
       attendeeUserIds: (meeting.attendees || []).map(a => a.userId),
+      applyToFollowing: false, emailInvite: true,
     } : {
       workspaceId: workspaceId ? String(workspaceId) : '',
-      programmeId: '', title: '', kind: workspaceId ? 'STATUS' : 'INTERNAL',
-      startsAt: local(start), endsAt: local(end), provider: calls.enabled ? 'EMBEDDED' : 'NONE', joinUrl: '', attendeeUserIds: [],
+      programmeId: '', engagementId: '', title: '', kind: workspaceId ? 'STATUS' : 'INTERNAL',
+      timeZone: zone,
+      startsAt: toLocalInput(start, zone), endsAt: toLocalInput(end, zone), provider: calls.enabled ? 'EMBEDDED' : 'NONE', joinUrl: '', attendeeUserIds: [],
+      repeat: 'NONE', repeatUntil: inAMonth(), emailInvite: true,
     })
   }
   const f = form || {}
   const set = (k) => (e) => setForm(x => ({ ...x, [k]: e.target.value }))
+  // The end follows the start: moving 10:00 → 14:00 keeps a one-hour meeting one hour.
+  const setStart = (e) => {
+    const v = e.target.value
+    setForm(x => {
+      const z = x.timeZone || appZone()
+      const oldS = new Date(fromInput(x.startsAt, z)), oldE = new Date(fromInput(x.endsAt, z)), newS = new Date(fromInput(v, z))
+      const len = !isNaN(oldS) && !isNaN(oldE) && oldE > oldS ? oldE - oldS : 60 * 60 * 1000
+      return { ...x, startsAt: v, endsAt: isNaN(newS) ? x.endsAt : toLocalInput(new Date(newS.getTime() + len), z) }
+    })
+  }
 
   const { data: optRaw } = useQuery({
     queryKey: ['collab-meeting-options'],
@@ -224,6 +347,14 @@ export function MeetingFormModal({ open, onClose, meeting, workspaceId, onSaved 
   const ws = workspaces.find(w => String(w.id) === String(f.workspaceId))
   const programmes = ws?.programmes || []
 
+  const { data: engRaw } = useQuery({
+    queryKey: ['collab-linkable', String(f.workspaceId || '')],
+    queryFn: () => collabApi.linkableEngagements(f.workspaceId),
+    enabled: open && !!f.workspaceId,
+    staleTime: 60e3,
+  })
+  const engagements = unwrapList(engRaw)
+
   const { data: peopleRaw, isLoading: loadingPeople } = useQuery({
     queryKey: ['collab-eligible-attendees', f.workspaceId || 'internal', f.programmeId || ''],
     queryFn: () => collabApi.eligibleAttendees(f.workspaceId || null, f.programmeId || null),
@@ -234,25 +365,31 @@ export function MeetingFormModal({ open, onClose, meeting, workspaceId, onSaved 
   const { mutate, isPending } = useMutation({
     mutationFn: () => {
       const body = {
-        title: f.title, kind: f.kind, startsAt: fromInput(f.startsAt), endsAt: fromInput(f.endsAt),
+        title: f.title, kind: f.kind, startsAt: fromInput(f.startsAt, f.timeZone), endsAt: fromInput(f.endsAt, f.timeZone),
         provider: f.provider, joinUrl: f.provider === 'NONE' || f.provider === 'EMBEDDED' ? null : (f.joinUrl || null),
-        attendeeUserIds: f.attendeeUserIds,
+        attendeeUserIds: f.attendeeUserIds, timeZone: f.timeZone || localZone(),
+        engagementId: f.workspaceId && f.engagementId ? f.engagementId : null,
       }
       if (isNew) {
         body.workspaceId = f.workspaceId || null
         body.programmeId = f.workspaceId && f.programmeId ? f.programmeId : null
+        body.repeat = f.repeat
+        body.repeatUntil = f.repeat === 'NONE' ? null : f.repeatUntil
+        body.emailInvite = !!f.emailInvite
         return collabApi.createMeeting(body)
       }
+      if (meeting.repeats && f.applyToFollowing) body.applyToFollowing = true
       return collabApi.updateMeeting(meeting.id, body)
     },
     onSuccess: (r) => {
       const saved = unwrapOne(r)
+      const what = isNew ? (f.repeat !== 'NONE' ? 'Repeating meeting scheduled' : 'Meeting scheduled') : 'Meeting updated'
       if (isNew && f.provider === 'EMBEDDED' && saved?.id) {
         // An in-app meeting: offer its guest link now, so it can go out with
         // the invitation (external auditors, vendors) instead of on the day.
         toast.success((t) => (
           <span className="flex items-center gap-3">
-            <span>Meeting scheduled — invitations sent</span>
+            <span>{what}{f.emailInvite ? ' — invitations emailed' : ''}</span>
             <button type="button" onClick={() => { toast.dismiss(t.id); copyInviteLink(saved.id) }}
               className="shrink-0 px-2 h-7 rounded-ctl text-xs font-medium bg-brand-500 text-brand-on hover:opacity-90">
               Copy guest link
@@ -260,24 +397,25 @@ export function MeetingFormModal({ open, onClose, meeting, workspaceId, onSaved 
           </span>
         ), { duration: 12000 })
       } else {
-        toast.success(isNew ? 'Meeting scheduled — invitations sent' : 'Meeting updated')
+        toast.success(what)
       }
       onSaved?.(saved); onClose()
     },
-    onError: (e) => toast.error(errMsg(e, 'Could not save the meeting')),
+    onError: (e) => toast.error(errMsg(e, 'Could not save the meeting'), { duration: 8000 }),
   })
 
   const input = 'w-full h-9 rounded-ctl border border-border bg-surface-raised px-3 text-sm text-text-primary'
-  const kinds = f.workspaceId ? Object.keys(KIND_LABEL).filter(k => k !== 'INTERNAL') : Object.keys(KIND_LABEL)
+  const kinds = PICKABLE_KINDS.filter(k => !f.workspaceId || k !== 'INTERNAL')
+  const bad = f.startsAt && f.endsAt && new Date(f.endsAt) < new Date(f.startsAt)
 
   return (
     <Modal open={open} onClose={onClose} size="lg" title={isNew ? 'Schedule a meeting' : 'Edit meeting'}
-      subtitle={isNew ? 'Invitees are notified. Paste the Teams, Zoom or Meet link if there is one.' : undefined}
+      subtitle={isNew ? 'Invitees are notified in KashiGuard and can get a calendar invitation by email.' : undefined}
       footer={
         <div className="flex justify-end gap-2">
           <Button variant="ghost" size="sm" onClick={onClose} disabled={isPending}>Cancel</Button>
           <Button size="sm" onClick={() => mutate()} loading={isPending}
-            disabled={!f.title?.trim() || !f.startsAt}>{isNew ? 'Schedule' : 'Save'}</Button>
+            disabled={!f.title?.trim() || !f.startsAt || bad}>{isNew ? 'Schedule' : 'Save'}</Button>
         </div>
       }>
       {form && (
@@ -286,7 +424,7 @@ export function MeetingFormModal({ open, onClose, meeting, workspaceId, onSaved 
             <div className="grid grid-cols-2 gap-2">
               <label className="block">
                 <span className="text-xs text-text-secondary">Where</span>
-                <GlassSelect value={f.workspaceId} onChange={e => setForm(x => ({ ...x, workspaceId: e.target.value, programmeId: '', attendeeUserIds: [],
+                <GlassSelect value={f.workspaceId} onChange={e => setForm(x => ({ ...x, workspaceId: e.target.value, programmeId: '', engagementId: '', attendeeUserIds: [],
                     kind: e.target.value ? (x.kind === 'INTERNAL' ? 'STATUS' : x.kind) : 'INTERNAL' }))}
                   className={cn(input, 'mt-1')}>
                   {opts.canScheduleInternal && <option value="">Internal — my organisation only</option>}
@@ -319,31 +457,65 @@ export function MeetingFormModal({ open, onClose, meeting, workspaceId, onSaved 
           <div className="grid grid-cols-3 gap-2">
             <input value={f.title} onChange={set('title')} placeholder="Title, e.g. Opening meeting" className={cn(input, 'col-span-2')} />
             <GlassSelect value={f.kind} onChange={set('kind')} className={input}>
-              {kinds.map(k => <option key={k} value={k}>{KIND_LABEL[k]}</option>)}
+              {(f.kind === 'CALL' ? [...kinds, 'CALL'] : kinds).map(k => <option key={k} value={k}>{KIND_LABEL[k]}</option>)}
             </GlassSelect>
           </div>
           <div className="grid grid-cols-2 gap-2">
             <label className="block">
               <span className="text-xs text-text-secondary">Starts</span>
-              <input type="datetime-local" value={f.startsAt} onChange={set('startsAt')} className={cn(input, 'mt-1 px-2')} />
+              <input type="datetime-local" value={f.startsAt} onChange={setStart} className={cn(input, 'mt-1 px-2')} />
             </label>
             <label className="block">
               <span className="text-xs text-text-secondary">Ends</span>
-              <input type="datetime-local" value={f.endsAt} onChange={set('endsAt')} className={cn(input, 'mt-1 px-2')} />
+              <input type="datetime-local" value={f.endsAt} onChange={set('endsAt')} className={cn(input, 'mt-1 px-2', bad && 'border-status-fail-bd')} />
             </label>
           </div>
+          <MeetingZone value={f.timeZone} onChange={(z) => setForm(x => ({ ...x, timeZone: z }))} />
+          {bad && <p className="text-[11px] text-status-fail-fg -mt-1">The end is before the start.</p>}
+
+          {isNew && (
+            <div className="grid grid-cols-2 gap-2">
+              <GlassSelect value={f.repeat} onChange={set('repeat')} className={input}>
+                {REPEATS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}
+              </GlassSelect>
+              {f.repeat !== 'NONE' && (
+                <label className="flex items-center gap-2">
+                  <span className="text-xs text-text-secondary whitespace-nowrap">until</span>
+                  <input type="date" value={f.repeatUntil} onChange={set('repeatUntil')} className={cn(input, 'px-2')} />
+                </label>
+              )}
+            </div>
+          )}
+          {!isNew && meeting.repeats && (
+            <label className="flex items-center gap-2 text-xs text-text-secondary cursor-pointer">
+              <input type="checkbox" checked={!!f.applyToFollowing} onChange={e => setForm(x => ({ ...x, applyToFollowing: e.target.checked }))}
+                className="h-4 w-4 accent-brand-500" />
+              Apply the new time and title to the later dates of this series too
+            </label>
+          )}
+
           <div className="grid grid-cols-3 gap-2">
             <GlassSelect value={f.provider} onChange={set('provider')} className={input}>
               {Object.entries(PROVIDER_LABEL).filter(([k]) => k !== 'EMBEDDED' || calls.enabled || f.provider === 'EMBEDDED')
                 .map(([k, v]) => <option key={k} value={k}>{v}</option>)}
             </GlassSelect>
             {f.provider === 'EMBEDDED' && (
-              <p className="col-span-2 self-center text-[11px] text-text-muted">Invitees join from the meeting — no link needed.</p>
+              <p className="col-span-2 self-center text-[11px] text-text-muted">Invitees join from KashiGuard — no outside link needed.</p>
             )}
             {f.provider !== 'NONE' && f.provider !== 'EMBEDDED' && (
               <input value={f.joinUrl} onChange={set('joinUrl')} placeholder="https://…" className={cn(input, 'col-span-2')} />
             )}
           </div>
+
+          {f.workspaceId && engagements.length > 0 && (
+            <label className="block">
+              <span className="text-xs text-text-secondary">About an engagement (optional)</span>
+              <GlassSelect value={f.engagementId} onChange={set('engagementId')} className={cn(input, 'mt-1')}>
+                <option value="">Not linked</option>
+                {engagements.map(e => <option key={e.id} value={e.id}>{e.ref ? `${e.ref} · ` : ''}{e.name}</option>)}
+              </GlassSelect>
+            </label>
+          )}
 
           <div>
             <span className="text-xs font-medium text-text-secondary">Invite</span>
@@ -357,6 +529,13 @@ export function MeetingFormModal({ open, onClose, meeting, workspaceId, onSaved 
               <p className="text-[11px] text-text-muted mt-1">The audit firm's people can be invited when they are on this programme.</p>
             )}
           </div>
+          {isNew && (
+            <label className="flex items-center gap-2 text-xs text-text-secondary cursor-pointer">
+              <input type="checkbox" checked={!!f.emailInvite} onChange={e => setForm(x => ({ ...x, emailInvite: e.target.checked }))}
+                className="h-4 w-4 accent-brand-500" />
+              Email a calendar invitation (.ics) to everyone invited
+            </label>
+          )}
         </div>
       )}
     </Modal>
@@ -383,21 +562,25 @@ export function WorkspaceMeetingsTab({ workspaceId, archived, onOpen }) {
   const [calling, setCalling] = useState(false)
   const calls = useCallOptions()
   const { data: raw, isLoading, refetch } = useQuery({
-    queryKey: ['collab-ws-meetings', workspaceId],
+    queryKey: ['collab-ws-meetings', String(workspaceId)],
     queryFn: () => collabApi.workspaceMeetings(workspaceId),
+    refetchInterval: 60_000,
   })
   const { data: optRaw } = useQuery({ queryKey: ['collab-meeting-options'], queryFn: () => collabApi.meetingOptions() })
   // Per workspace, not global: the options list only the workspaces where the
-  // caller may schedule (owner, MEMBER, or the meeting permission). A viewer
-  // here can still schedule elsewhere, so the global flag would mislead.
+  // caller may schedule (owner, MEMBER, or the meeting permission).
   const optWorkspaces = unwrapOne(optRaw)?.workspaces
   const canSchedule = !archived && Array.isArray(optWorkspaces)
     && optWorkspaces.some(w => String(w.id) === String(workspaceId) && w.canSchedule !== false)
   const all = unwrapList(raw)
   const now = new Date()
-  const upcoming = collapseSeries(all.filter(m => m.status === 'SCHEDULED' && new Date(m.endsAt || m.startsAt) >= now)
+  const liveCalls = all.filter(m => isCall(m) && callOpen(m))
+  const meetings = all.filter(m => !isCall(m) || m.hasMinutes)
+  const upcoming = collapseSeries(meetings.filter(m => m.status === 'SCHEDULED' && new Date(m.endsAt || m.startsAt) >= now)
     .sort((a, b) => new Date(a.startsAt) - new Date(b.startsAt)))
-  const past = all.filter(m => !(m.status === 'SCHEDULED' && new Date(m.endsAt || m.startsAt) >= now))
+  const upIds = new Set(upcoming.map(m => m.seriesRef || m.id))
+  const past = meetings.filter(m => !(m.status === 'SCHEDULED' && new Date(m.endsAt || m.startsAt) >= now) && !(m.seriesRef && upIds.has(m.seriesRef) && m.status === 'SCHEDULED'))
+  const recentCalls = all.filter(m => isCall(m) && !callOpen(m) && !m.hasMinutes).slice(0, 8)
 
   return (
     <div className="space-y-4">
@@ -408,6 +591,11 @@ export function WorkspaceMeetingsTab({ workspaceId, archived, onOpen }) {
           {canSchedule && <Button size="sm" icon={Plus} onClick={() => setCreating(true)}>Meeting</Button>}
         </div>
       </div>
+      {liveCalls.length > 0 && (
+        <Section title="Live now" icon={Video}>
+          {liveCalls.map(m => <MeetingRow key={m.id} m={m} onOpen={() => onOpen(m.id)} />)}
+        </Section>
+      )}
       {calls.enabled && <RoomsPanel workspaceId={Number(workspaceId)} archived={archived} compact />}
       {isLoading ? <p className="text-xs text-text-muted">Loading…</p> : (
         <>
@@ -417,6 +605,11 @@ export function WorkspaceMeetingsTab({ workspaceId, archived, onOpen }) {
           <Section title="Earlier" empty="No earlier meetings.">
             {past.map(m => <MeetingRow key={m.id} m={m} onOpen={() => onOpen(m.id)} />)}
           </Section>
+          {recentCalls.length > 0 && (
+            <Section title="Recent calls" icon={Phone}>
+              {recentCalls.map(m => <MeetingRow key={m.id} m={m} onOpen={() => onOpen(m.id)} />)}
+            </Section>
+          )}
         </>
       )}
       <MeetingFormModal open={creating} onClose={() => setCreating(false)} workspaceId={workspaceId}
@@ -427,9 +620,9 @@ export function WorkspaceMeetingsTab({ workspaceId, archived, onOpen }) {
 }
 
 /**
- * Call now — pick people, start an in-app call at once. It is saved as a
- * meeting (kind Call) so it gets a record: minutes, decisions, follow-ups.
- * Without workspaceId the caller picks a workspace or an internal call.
+ * Call now — start an in-app call at once. Picking people is optional: they
+ * are rung; you can also start alone and add people (or send the link) from
+ * inside the call. It is saved as a call record, so notes can be kept.
  */
 export function CallNowModal({ open, onClose, workspaceId, onStarted }) {
   const [wsId, setWsId] = useState(workspaceId ? String(workspaceId) : '')
@@ -453,27 +646,26 @@ export function CallNowModal({ open, onClose, workspaceId, onStarted }) {
   const people = unwrapList(peopleRaw)
   const { mutate, isPending } = useMutation({
     mutationFn: () => collabApi.callNow({ workspaceId: wsId || null, programmeId: wsId && programmeId ? programmeId : null,
-      title: title.trim() || null, attendeeUserIds: picked }),
+      title: title.trim() || null, attendeeUserIds: picked, timeZone: localZone() }),
     onSuccess: (r) => { const x = unwrapOne(r); startCall(x); onStarted?.(x); onClose() },
     onError: (e) => toast.error(errMsg(e, 'Could not start the call')),
   })
   const input = 'w-full h-9 rounded-ctl border border-border bg-surface-raised px-3 text-sm text-text-primary'
   return (
     <Modal open={open} onClose={onClose} size="md" title="Call now"
-      subtitle="The people you pick are told to join. The call is saved as a meeting, so you can keep minutes and follow-ups."
+      subtitle="The people you pick are rung. You can add more, or send the link, from inside the call."
       footer={
         <div className="flex justify-end gap-2">
           <Button variant="ghost" size="sm" onClick={onClose} disabled={isPending}>Cancel</Button>
-          <Button size="sm" icon={Phone} onClick={() => mutate()} loading={isPending} disabled={picked.length === 0}>
-            Start call
+          <Button size="sm" icon={Phone} onClick={() => mutate()} loading={isPending}>
+            {picked.length ? `Call ${picked.length}` : 'Start call'}
           </Button>
         </div>
       }>
       <div className="space-y-3">
         {!workspaceId && (
           <GlassSelect value={wsId} onChange={e => { setWsId(e.target.value); setProgrammeId(''); setPicked([]) }} className={input}>
-            {opts.canScheduleInternal && <option value="">Internal — my organisation only</option>}
-            {!opts.canScheduleInternal && <option value="" disabled>Choose a workspace</option>}
+            <option value="">Internal — my organisation only</option>
             {workspaces.map(w => <option key={w.id} value={w.id}>{w.name}</option>)}
           </GlassSelect>
         )}
@@ -485,7 +677,7 @@ export function CallNowModal({ open, onClose, workspaceId, onStarted }) {
         )}
         <input value={title} onChange={e => setTitle(e.target.value)} placeholder="What about? (optional)" className={input} />
         <div>
-          <span className="text-xs font-medium text-text-secondary">Who</span>
+          <span className="text-xs font-medium text-text-secondary">Who (optional)</span>
           <div className="mt-1">
             <PeopleMultiSelect people={people} loading={isLoading} value={picked} onChange={setPicked}
               sideLabel={wsId ? (s) => SIDE_LABEL[s] || s : undefined}
@@ -497,12 +689,12 @@ export function CallNowModal({ open, onClose, workspaceId, onStarted }) {
   )
 }
 
-export function Section({ title, empty, children, actions }) {
+export function Section({ title, empty, children, actions, icon: Icon = Calendar }) {
   const has = Array.isArray(children) ? children.length > 0 : !!children
   return (
-    <div className="rounded-card border border-border glass-card">
+    <div className="rounded-card border border-border glass-card overflow-hidden">
       <div className="px-4 py-2 border-b border-border-subtle flex items-center justify-between">
-        <p className="text-xs font-medium text-text-secondary flex items-center gap-1.5"><Calendar size={12} /> {title}</p>
+        <p className="text-xs font-medium text-text-secondary flex items-center gap-1.5"><Icon size={12} /> {title}</p>
         {actions}
       </div>
       {has ? children : <p className="px-4 py-5 text-xs text-text-muted text-center">{empty}</p>}

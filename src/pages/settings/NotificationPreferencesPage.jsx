@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { BellRing, Mail, RotateCcw, Info, Volume2, Monitor } from 'lucide-react'
+import { BellRing, Mail, RotateCcw, Info, Volume2, Monitor, PhoneCall } from 'lucide-react'
 import { PageLayout } from '../../components/layout/PageLayout'
 import { Card, CardBody } from '../../components/ui/Card'
 import { Button } from '../../components/ui/Button'
@@ -15,6 +15,8 @@ import {
 import {
   isNotificationSoundOn,
   setNotificationSound,
+  isCallRingOn,
+  setCallRing,
   isDesktopNotificationOn,
   enableDesktopNotifications,
   disableDesktopNotifications,
@@ -80,6 +82,8 @@ function DeviceNotificationSettings() {
   const [busy, setBusy]       = useState(false)
 
   const toggleSound = (on) => { setSound(on); setNotificationSound(on) }
+  const [ring, setRing] = useState(isCallRingOn)
+  const toggleRing = (on) => { setRing(on); setCallRing(on) }
 
   const toggleDesktop = async (on) => {
     if (!on) { disableDesktopNotifications(); setDesktop(false); return }
@@ -116,6 +120,21 @@ function DeviceNotificationSettings() {
             </div>
           </div>
           <Toggle checked={sound} onChange={toggleSound} />
+        </div>
+
+        <div className="flex items-center justify-between px-4 py-3 border-b border-border">
+          <div className="flex items-center gap-3">
+            <div className="p-2 rounded-card bg-brand-500/10">
+              <PhoneCall size={16} className="text-brand-ink" />
+            </div>
+            <div>
+              <p className="text-sm font-medium text-text-primary">Ring for calls</p>
+              <p className="text-xs text-text-muted">
+                Rings when someone calls you, until you answer or decline. Meeting invitations do not ring.
+              </p>
+            </div>
+          </div>
+          <Toggle checked={ring} onChange={toggleRing} />
         </div>
 
         <div className="flex items-center justify-between px-4 py-3">

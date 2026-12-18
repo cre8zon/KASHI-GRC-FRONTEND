@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useParams, useBeforeUnload } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { fromZonedInput } from '../../../lib/timeZone'
 import { Search, Settings2, Sparkles, FileWarning, FileEdit } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { contentApi } from '../../../api/content.api'
@@ -283,7 +284,7 @@ function PostEditor({ postId, initialPost }) {
         })}
         onSchedule={async (when) => {
           await saveNow()
-          contentApi.schedule(postId, new Date(when).toISOString())
+          contentApi.schedule(postId, fromZonedInput(when))
             .then(() => { setPost((p) => ({ ...p, status: 'SCHEDULED' })); toast.success('Scheduled') })
             .catch((e) => setProblems(e?.response?.data?.error?.details?.problems || []))
         }}

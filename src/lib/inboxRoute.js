@@ -1,3 +1,4 @@
+import { startOfDayZoned } from './timeZone'
 /**
  * inboxRoute — one resolver for everything that lands in somebody's inbox.
  *
@@ -348,7 +349,7 @@ export function sortInbox(entries) {
  * not "20 hours ago".
  */
 export function groupInboxByDay(entries) {
-  const startOfToday = new Date(); startOfToday.setHours(0, 0, 0, 0)
+  const startOfToday = startOfDayZoned(new Date())      // midnight on the person's clock
   const dayMs    = 86400000
   const today    = startOfToday.getTime()
   const yesterday = today - dayMs

@@ -69,6 +69,22 @@ export function useNotificationSocket() {
         // hooks already invalidating their own queries.
         // NOTIFICATIONS_READ: read in another tab, by reading a chat, or by
         // visiting the page — every open tab's bell, page and badge follow.
+        // Someone is calling you: CallDock shows a ringing card with Join.
+        if (event?.type === 'NOTIFICATION_CREATED' && event.notificationType === 'COLLAB_CALL' && event.entityId) {
+          try {
+            window.dispatchEvent(new CustomEvent('kashi:incoming-call', { detail: { meetingId: event.entityId, message: event.message } }))
+          } catch { /* no ringing — the bell still has it */ }
+        }
+        // The call's answer: declined (told to the caller) or missed (told to
+        // whoever was rung — it also stops their ringing card).
+        if (event?.type === 'NOTIFICATION_CREATED' && event.entityId
+            && (event.notificationType === 'COLLAB_CALL_DECLINED' || event.notificationType === 'COLLAB_CALL_MISSED')) {
+          try {
+            window.dispatchEvent(new CustomEvent('kashi:call-event', {
+              detail: { type: event.notificationType, meetingId: event.entityId, message: event.message },
+            }))
+          } catch { /* the bell still has it */ }
+        }
         if (event?.type !== 'NOTIFICATION_CREATED' && event?.type !== 'NOTIFICATIONS_READ') return
         qc.invalidateQueries({ queryKey: QUERY_KEYS.NOTIFICATIONS })
       } catch {

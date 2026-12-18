@@ -6,7 +6,7 @@
 import { useMemo, useState } from 'react'
 import { useMutation, useQuery } from '@tanstack/react-query'
 import toast from 'react-hot-toast'
-import { HelpCircle, RefreshCw } from 'lucide-react'
+import { HelpCircle, RefreshCw, AlertTriangle, BookOpen } from 'lucide-react'
 import { Modal } from '../ui/Modal'
 import { Button } from '../ui/Button'
 import { Empty, SelectIn, errMsg, fmtDate } from '../billing/billingShared'
@@ -21,9 +21,19 @@ export function UnansweredQuestionsModal({ open, onClose, onOpenEnquiry, canMana
     queryFn: () => siteAssistantApi.unanswered(Number(days)),
     enabled: open,
   })
+  // What the assistant can answer from. When it says "I could not find
+  // information" to everything, this is usually 0 pages / 0 chunks.
+  const { data: status, refetch: refetchStatus } = useQuery({
+    queryKey: ['site-chat-status'],
+    queryFn: siteAssistantApi.status,
+    enabled: open,
+  })
   const reindex = useMutation({
     mutationFn: siteAssistantApi.reindexPosts,
-    onSuccess: (r) => toast.success(`${r?.queued ?? 0} published posts queued for the assistant`),
+    onSuccess: (r) => {
+      toast.success(`${r?.queued ?? 0} published posts queued for the assistant`)
+      setTimeout(() => refetchStatus(), 4000)
+    },
     onError: (err) => toast.error(errMsg(err)),
   })
 
@@ -46,6 +56,7 @@ export function UnansweredQuestionsModal({ open, onClose, onOpenEnquiry, canMana
     <Modal open={open} onClose={onClose} size="xl" title="Questions the assistant couldn't answer"
       subtitle="Asked in the website chat, with no page on the site that answered them. Each one is a page or FAQ worth writing.">
       <div className="space-y-3">
+        {status && <KnowledgeStatus s={status} />}
         <div className="flex items-center gap-2">
           <div className="w-40">
             <SelectIn value={days} onChange={e => setDays(e.target.value)}
@@ -87,6 +98,43 @@ export function UnansweredQuestionsModal({ open, onClose, onOpenEnquiry, canMana
         )}
       </div>
     </Modal>
+  )
+}
+
+function KnowledgeStatus({ s }) {
+  const empty = !s.pageChunks && !s.postChunks
+  const failed = s.failedIndexing || []
+  return (
+    <div className={`rounded-card border p-3 text-xs ${empty ? 'border-status-warn-fg/30 bg-status-warn-bg' : 'border-border glass-card'}`}>
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+        <span className="inline-flex items-center gap-1.5 font-semibold text-text-primary">
+          <BookOpen size={13} /> What the assistant answers from
+        </span>
+        <span className="text-text-secondary">{s.pages} website pages · {s.pageChunks} page passages</span>
+        <span className="text-text-secondary">{s.postChunks} blog/resource passages</span>
+        {s.lastPageSync && <span className="text-text-muted">pages last synced {fmtDate(s.lastPageSync)}</span>}
+      </div>
+      {empty && (
+        <p className="mt-2 flex items-start gap-1.5 text-status-warn-fg">
+          <AlertTriangle size={13} className="mt-0.5 shrink-0" />
+          Nothing is indexed yet, so every question gets "I could not find information". Run the website's
+          page sync (npm run assistant:sync, or the sync-assistant job after a deploy) and re-index published posts below.
+        </p>
+      )}
+      {s.quarantinedChunks > 0 && (
+        <p className="mt-1.5 text-status-warn-fg">{s.quarantinedChunks} passages held back by the injection scanner.</p>
+      )}
+      {failed.length > 0 && (
+        <details className="mt-1.5">
+          <summary className="cursor-pointer text-status-fail-fg">{failed.length} indexing failure{failed.length === 1 ? '' : 's'} in the last 7 days</summary>
+          <ul className="mt-1 space-y-0.5 text-text-secondary">
+            {failed.slice(0, 5).map(f => (
+              <li key={f.id}>{f.type === 'WEBSITE_PAGE' ? 'Page' : 'Post'} #{f.sourceId} · {fmtDate(f.at)} · {String(f.error || '').slice(0, 160)}</li>
+            ))}
+          </ul>
+        </details>
+      )}
+    </div>
   )
 }
 

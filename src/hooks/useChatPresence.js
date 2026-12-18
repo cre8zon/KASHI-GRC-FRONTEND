@@ -4,6 +4,7 @@ import { useQueryClient } from '@tanstack/react-query'
 import { selectAuth } from '../store/slices/authSlice'
 import { chatApi, one } from '../api/chat.api'
 import { useChatSocket, disconnectChatSocket, retryChatSocket } from './useChatSocket'
+import { relativeDay } from '../lib/timeZone'
 
 /**
  * Who is online in chat — live.
@@ -203,8 +204,8 @@ export function presenceLabel(online, lastSeenAt) {
   if (mins < 1) return 'Last seen just now'
   if (mins < 60) return `Last seen ${mins} min ago`
   const time = d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })
-  const today = new Date(); const y = new Date(today); y.setDate(today.getDate() - 1)
-  if (d.toDateString() === today.toDateString()) return `Last seen today at ${time}`
-  if (d.toDateString() === y.toDateString()) return `Last seen yesterday at ${time}`
+  const rel = relativeDay(d)
+  if (rel === 'Today') return `Last seen today at ${time}`
+  if (rel === 'Yesterday') return `Last seen yesterday at ${time}`
   return `Last seen ${d.toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}`
 }

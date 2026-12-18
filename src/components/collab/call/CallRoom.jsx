@@ -1,5 +1,6 @@
-import { useEffect, useRef } from 'react'
-import { LiveKitRoom, VideoConference, StartAudio, useConnectionState, useLocalParticipant, useRoomContext } from '@livekit/components-react'
+import { useEffect, useMemo, useRef } from 'react'
+import { LiveKitRoom, VideoConference, StartAudio, useChat, useConnectionState, useLocalParticipant, useRoomContext } from '@livekit/components-react'
+import { collabApi } from '../../../api/collab.api'
 import { ConnectionState, MediaDeviceFailure, RoomEvent, Track } from 'livekit-client'
 import '@livekit/components-styles'
 import toast from 'react-hot-toast'
@@ -108,9 +109,51 @@ function MicBridge({ onMicState }) {
  * camera: you unmute when you are ready. After a refresh the call passes the
  * state you had, so a reload does not unmute or mute you.
  */
-export default function CallRoom({ url, token, compact, onLeave, onShareState, onMicState, micOn = false }) {
+/**
+ * Keeps the call's chat on the meeting record. It listens to the same chat
+ * the call shows and hands the server, in small batches, your own messages
+ * and guests' messages (guests are not signed in, so the people in the call
+ * keep theirs). The server keeps each message once and checks who sent it.
+ * Nothing is shown — it only records.
+ */
+function ChatKeeper({ meetingId }) {
+  const { chatMessages } = useChat()
+  const handled = useRef(new Set())
+  const pending = useRef([])
+  const timer = useRef(null)
+  const flush = useRef(() => {})
+  flush.current = (retry = true) => {
+    timer.current = null
+    const batch = pending.current.splice(0, 50)
+    if (!batch.length) return
+    collabApi.recordCallChat(meetingId, batch)
+      .catch(() => { if (retry) { pending.current.unshift(...batch); timer.current = setTimeout(() => flush.current(false), 5000) } })
+      .finally(() => { if (pending.current.length && !timer.current) timer.current = setTimeout(() => flush.current(true), 1500) })
+  }
+  useEffect(() => {
+    for (const m of chatMessages) {
+      if (!m?.id || handled.current.has(m.id)) continue
+      handled.current.add(m.id)
+      const identity = m.from?.identity || ''
+      if (!m.from?.isLocal && !identity.startsWith('g')) continue     // others keep their own words
+      pending.current.push({ id: m.id, timestamp: m.timestamp, text: m.message, identity })
+    }
+    if (pending.current.length && !timer.current) timer.current = setTimeout(() => flush.current(true), 1500)
+  }, [chatMessages])
+  // Leaving the call: hand over whatever is still waiting.
+  useEffect(() => () => { clearTimeout(timer.current); flush.current(false) }, [])
+  return null
+}
+
+export default function CallRoom({ url, token, compact, onLeave, onShareState, onMicState, micOn = false, choices = null, meetingId = null }) {
+  // From the device check: which microphone / camera, and whether each starts on.
+  // Memoised on the values: a new object each render would make LiveKit re-apply them mid-call.
+  const aOn = choices ? !!choices.audioEnabled : !!micOn, aDev = choices?.audioDeviceId || null
+  const vOn = !!choices?.videoEnabled, vDev = choices?.videoDeviceId || null
+  const audio = useMemo(() => (aOn ? (aDev ? { deviceId: aDev } : true) : false), [aOn, aDev])
+  const video = useMemo(() => (vOn ? (vDev ? { deviceId: vDev } : true) : false), [vOn, vDev])
   return (
-    <LiveKitRoom serverUrl={url} token={token} connect audio={!!micOn} video={false}
+    <LiveKitRoom serverUrl={url} token={token} connect audio={audio} video={video}
       data-lk-theme="default" style={{ height: '100%' }}
       className={compact ? 'kashi-call-compact' : undefined}
       onDisconnected={onLeave}
@@ -139,6 +182,7 @@ export default function CallRoom({ url, token, compact, onLeave, onShareState, o
         + `.kashi-call-compact .lk-grid-layout-wrapper,.kashi-call-compact .lk-focus-layout-wrapper{height:100%}`}</style>
       <ShareSetup onShareState={onShareState} />
       <MicBridge onMicState={onMicState} />
+      {meetingId != null && <ChatKeeper meetingId={meetingId} />}
       <VideoConference />
       {/* After a page refresh the browser may block sound until a click —
           this appears only then, so the call is never silently mute. */}
