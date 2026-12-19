@@ -6,7 +6,7 @@
 import { useMemo, useState } from 'react'
 import { useMutation, useQuery } from '@tanstack/react-query'
 import toast from 'react-hot-toast'
-import { HelpCircle, RefreshCw, AlertTriangle, BookOpen } from 'lucide-react'
+import { HelpCircle, RefreshCw, AlertTriangle, BookOpen, Globe2 } from 'lucide-react'
 import { Modal } from '../ui/Modal'
 import { Button } from '../ui/Button'
 import { Empty, SelectIn, errMsg, fmtDate } from '../billing/billingShared'
@@ -33,6 +33,17 @@ export function UnansweredQuestionsModal({ open, onClose, onOpenEnquiry, canMana
     onSuccess: (r) => {
       toast.success(`${r?.queued ?? 0} published posts queued for the assistant`)
       setTimeout(() => refetchStatus(), 4000)
+    },
+    onError: (err) => toast.error(errMsg(err)),
+  })
+  // The backend reads the website itself (hourly, and after a restart); this
+  // is for "I just deployed, don't wait". It runs in the background, so the
+  // status is re-read a few times until the run shows up.
+  const syncNow = useMutation({
+    mutationFn: siteAssistantApi.syncPages,
+    onSuccess: () => {
+      toast.success('Reading the website — passages appear here as they are indexed')
+      ;[8000, 30000, 90000].forEach(ms => setTimeout(() => refetchStatus(), ms))
     },
     onError: (err) => toast.error(errMsg(err)),
   })
@@ -64,7 +75,13 @@ export function UnansweredQuestionsModal({ open, onClose, onOpenEnquiry, canMana
           </div>
           <span className="text-xs text-text-muted">{groups.length} question{groups.length === 1 ? '' : 's'}</span>
           {canManage && (
-            <Button className="ml-auto" size="sm" variant="secondary" icon={RefreshCw} loading={reindex.isPending}
+            <Button className="ml-auto" size="sm" variant="secondary" icon={Globe2} loading={syncNow.isPending || !!status?.autoSync?.running}
+              onClick={() => syncNow.mutate()} title="Read the website's pages now instead of waiting for the hourly sync">
+              Sync website now
+            </Button>
+          )}
+          {canManage && (
+            <Button size="sm" variant="secondary" icon={RefreshCw} loading={reindex.isPending}
               onClick={() => reindex.mutate()} title="Make every published blog, glossary and resource post available to the assistant">
               Re-index published posts
             </Button>
@@ -117,10 +134,12 @@ function KnowledgeStatus({ s }) {
       {empty && (
         <p className="mt-2 flex items-start gap-1.5 text-status-warn-fg">
           <AlertTriangle size={13} className="mt-0.5 shrink-0" />
-          Nothing is indexed yet, so every question gets "I could not find information". Run the website's
-          page sync (npm run assistant:sync, or the sync-assistant job after a deploy) and re-index published posts below.
+          Nothing is indexed yet, so every question gets "I could not find information". The website is read
+          automatically every hour and after a restart; use Sync website now to do it straight away, and re-index
+          published posts for the blog.
         </p>
       )}
+      <AutoSyncLine a={s.autoSync} />
       {s.quarantinedChunks > 0 && (
         <p className="mt-1.5 text-status-warn-fg">{s.quarantinedChunks} passages held back by the injection scanner.</p>
       )}
@@ -135,6 +154,22 @@ function KnowledgeStatus({ s }) {
         </details>
       )}
     </div>
+  )
+}
+
+/** Where pages come from and how the last automatic read went. */
+function AutoSyncLine({ a }) {
+  if (!a) return null
+  const when = a.at ? new Date(a.at).toLocaleString(undefined, { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : null
+  return (
+    <p className="mt-1.5 flex flex-wrap items-center gap-x-1.5 text-text-muted">
+      <Globe2 size={12} className="shrink-0" />
+      <span>{a.automatic ? 'Synced automatically every hour from' : 'Automatic sync is off · source'} <span className="text-text-secondary break-all">{a.source}</span></span>
+      {a.running && <span className="text-text-secondary">· reading the site now…</span>}
+      {!a.running && when && (a.ok
+        ? <span>· last read {when}: {a.pages} pages{a.queued != null && `, ${a.queued} sent for indexing`}{a.retired ? `, ${a.retired} removed` : ''}</span>
+        : <span className="text-status-fail-fg">· last read {when} failed{a.error ? `: ${String(a.error).slice(0, 140)}` : ''}</span>)}
+    </p>
   )
 }
 
