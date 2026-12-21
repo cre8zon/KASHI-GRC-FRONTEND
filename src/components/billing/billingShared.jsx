@@ -10,6 +10,7 @@ import { useSearchParams } from 'react-router-dom'
 import { useCallback } from 'react'
 import { cn } from '../../lib/cn'
 import { GlassSelect } from '../ui/GlassSelect'
+import { dayKey, daysFromToday } from '../../lib/timeZone'
 
 // ─── Tabs, URL-backed ────────────────────────────────────────────────────────
 
@@ -193,15 +194,13 @@ export function fmtDate(v) {
 
 export function daysUntil(v) {
   if (!v) return null
-  const then = new Date(v)
-  if (Number.isNaN(then.getTime())) return null
-  const a = new Date(then.getFullYear(), then.getMonth(), then.getDate())
-  const now = new Date()
-  const b = new Date(now.getFullYear(), now.getMonth(), now.getDate())
-  return Math.round((a - b) / 86400000)
+  // On the person's calendar; a plain date stays the date it says.
+  return daysFromToday(v)
 }
 
-export const today = () => new Date().toISOString().slice(0, 10)
+// Today's date on the person's clock — toISOString() gave the UTC date, which
+// in India is still yesterday until 05:30.
+export const today = () => dayKey(new Date())
 
 /** Table shell with the house styling. */
 export function Table({ head, children, className }) {

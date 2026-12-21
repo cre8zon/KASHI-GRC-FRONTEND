@@ -174,6 +174,18 @@ const writeFlag = (key, on) => {
 export const isNotificationSoundOn = () => readFlag(SOUND_KEY, true)
 export const setNotificationSound  = (on) => writeFlag(SOUND_KEY, on)
 
+// Ringing for incoming calls — its own switch: someone who mutes the chime
+// for everyday notifications still wants to hear a call. On by default.
+const RING_KEY = 'kashi.calls.ring'
+export const isCallRingOn = () => readFlag(RING_KEY, true)
+export const setCallRing  = (on) => writeFlag(RING_KEY, on)
+
+// Call notifications have their own card in CallDock (ringing with Join /
+// Decline, "declined", "missed call"), so the general toast and chime skip
+// them — otherwise each one popped up twice. The bell and the desktop
+// banner still get them.
+const CALL_TYPES = new Set(['COLLAB_CALL', 'COLLAB_CALL_DECLINED', 'COLLAB_CALL_MISSED'])
+
 export const isDesktopNotificationOn = () => readFlag(DESKTOP_KEY, false)
 
 /**
@@ -322,9 +334,10 @@ export const useNotificationToast = () => {
 
     // One sound for the batch, not one per notification. A poll that returns
     // five at once should chime once — five overlapping chimes is an alarm.
-    if (isNotificationSoundOn()) chime()
+    if (isNotificationSoundOn() && newOnes.some(n => !CALL_TYPES.has(n.type))) chime()
 
     newOnes.forEach(n => {
+      if (CALL_TYPES.has(n.type)) { desktopNotify(n, n.actionUrl); return }
       // toast.custom, not toast(): the default renderer wraps its child in its
       // own white pill, so a themed component inside it sits on an unthemed
       // slab. custom() hands the whole surface over, which is what lets the

@@ -23,6 +23,7 @@ import { authApi }       from '../../api/auth.api'
 import { usersApi }      from '../../api/users.api'
 import toast             from 'react-hot-toast'
 import IntegrationsPage  from './IntegrationsPage'
+import { TimeZoneSettings } from './TimeZoneSettings'
 import { NotificationsTab } from './NotificationPreferencesPage'
 import { AiProfileTab }     from './AiProfileTab'
 import { PasswordField, PasswordStrength, PasswordChecklist, FormAlert } from '../../components/auth/AuthFields'
@@ -133,6 +134,8 @@ function ProfileTab({ auth, branding, userColor }) {
             </div>
           </CardBody>
         </Card>
+
+        <TimeZoneSettings />
       </div>
 
       {/* Branding summary */}

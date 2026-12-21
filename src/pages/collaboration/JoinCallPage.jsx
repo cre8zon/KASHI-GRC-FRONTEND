@@ -39,7 +39,10 @@ const MESSAGES = {
   DENIED:  { icon: Ban,   title: 'You were not let in', body: 'Someone in the call turned down the request. Contact the person who sent you the link.' },
   EXPIRED: { icon: Clock, title: 'Nobody let you in',   body: 'The request timed out, or the link was changed. Open the link again to ask once more.' },
   REMOVED: { icon: Ban,   title: 'You were removed from the call', body: 'Someone in the call removed you.' },
-  ENDED:   { icon: Clock, title: 'This link no longer works', body: 'It may have expired or been replaced. Ask the person who sent it for a new one.' },
+  ENDED:   { icon: Clock, title: 'This call is over', body: 'The meeting this link is for has ended. Ask the person who sent it if there is a new one.' },
+  REPLACED: { icon: Ban,  title: 'This link was replaced', body: 'Someone in the call made a new link, so this one stopped working. Ask the person who sent it for the new one.' },
+  CANCELLED: { icon: Ban, title: 'This meeting was cancelled', body: 'The meeting this link is for was cancelled.' },
+  NOT_FOUND: { icon: Ban, title: 'This link does not work', body: 'Check that the whole link was copied — it ends with four groups of four letters and numbers.' },
   NO_GUESTS: { icon: ShieldCheck, title: 'This call is not taking guests', body: 'Ask the person who sent the link to let guests join, or to invite you.' },
   OFF:     { icon: Video, title: 'Calls are not available', body: 'In-app calls are not set up on this server.' },
 }
@@ -94,7 +97,7 @@ export default function JoinCallPage() {
           }
         } catch (e) {
           if (cancelled) return
-          if (e?.response?.status === 404) { setPhase('ENDED'); return }
+          // A 404 here can also mean "not invited": the public check below says what is really wrong.
           if (e?.response?.status === 503) { setPhase('OFF'); return }
           // Anything else: fall through to the guest page.
         }
@@ -104,7 +107,8 @@ export default function JoinCallPage() {
         if (cancelled) return
         setInfo(i)
         if (!i.callsEnabled) setPhase('OFF')
-        else if (!i.active) setPhase('ENDED')
+        // The server says why — a replaced link, a cancelled meeting, one that is over.
+        else if (!i.active) setPhase(i.reason && MESSAGES[i.reason] ? i.reason : 'ENDED')
         else if (!i.guestsAllowed) setPhase('NO_GUESTS')
         else {
           setForm(f => ({ ...f, name: authed ? (auth.fullName || '') : f.name, email: authed ? (auth.email || '') : f.email }))
@@ -112,7 +116,7 @@ export default function JoinCallPage() {
         }
       } catch (e) {
         if (cancelled) return
-        if (e?.response?.status === 404) setPhase('ENDED')
+        if (e?.response?.status === 404) setPhase('NOT_FOUND')
         else { setError(errMsg(e, 'Could not open this link. Check your connection and try again.')); setPhase('error') }
       }
     })()

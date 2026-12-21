@@ -6,6 +6,7 @@ import { NotificationPermissionPrompt } from '../ui/NotificationPermissionPrompt
 import { Sidebar }            from './Sidebar'
 import { TopNav }             from './TopNav'
 import { TabBar }             from './TabBar'
+import { useTimeZoneSync } from '../../hooks/useTimeZoneSync'
 import { PageTabs }           from './PageTabs'
 import { TabContentRenderer } from './TabContent'
 import { useBootstrap }       from '../../hooks/useUIConfig'
@@ -25,6 +26,7 @@ export function AppShell() {
   // the person on whatever screen they are on.
   useNotificationSocket()  // Push: refetch the instant the server saves one
   useNotificationToast()   // Toast + chime + desktop banner on anything new
+  useTimeZoneSync()        // Times on the person's own clock (Settings → Profile)
   const location = useLocation()
   useReadOnVisit(location.pathname, location.search)   // seen the page → its notifications are read
   useChatPresenceFeed()   // Chat socket on every page: who is online, live unread badge

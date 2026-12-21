@@ -1,9 +1,12 @@
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { PhoneOff, Loader2, MonitorUp, Maximize2, EyeOff, Mic, MicOff } from 'lucide-react'
+import { PhoneOff, Loader2, MonitorUp, Maximize2, EyeOff, Mic, MicOff, BellOff, UserPlus } from 'lucide-react'
 import { useSelector } from 'react-redux'
-import { useCall, endCall, setMiniHidden, showCallTab, rejoinAfterReload, setParkHandler, noteMic } from './callStore'
-import { LobbyWatcher, LobbyBadge } from './CallControls'
+import toast from 'react-hot-toast'
+import { useCall, callStore, endCall, setMiniHidden, showCallTab, rejoinAfterReload, setParkHandler, noteMic, joinMeetingCall } from './callStore'
+import { LobbyWatcher, LobbyBadge, CallSharePanel } from './CallControls'
+import { startRing } from './ringtone'
+import { collabApi } from '../../../api/collab.api'
 import { cn } from '../../../lib/cn'
 
 // The LiveKit packages load only when a call starts.
@@ -38,6 +41,19 @@ export function CallDock() {
   const box = useRef(null)
   const drag = useRef(null)
   const [pos, setPos] = useState(readPos)
+  // "Invite" from the floating window: the same panel as in the call tab,
+  // opened beside the window so you do not have to go back to the tab.
+  const [inviteAt, setInviteAt] = useState(null)      // null | { left, top } | { left, bottom }
+  const toggleInvite = () => {
+    if (inviteAt) { setInviteAt(null); return }
+    const r = box.current?.getBoundingClientRect()
+    if (!r) return
+    const w = Math.min(380, window.innerWidth - 24)
+    const left = Math.max(12, Math.min(r.right - w, window.innerWidth - w - 12))
+    // Above the window when it sits low on the screen, below it otherwise.
+    setInviteAt(r.top > window.innerHeight / 2 ? { left, bottom: window.innerHeight - r.top + 8 } : { left, top: r.bottom + 8 })
+  }
+  useEffect(() => { if (!call.active) setInviteAt(null) }, [call.active])
 
   // One host element for the whole life of the shell.
   const host = useMemo(() => {
@@ -72,10 +88,12 @@ export function CallDock() {
   }, [])
 
   const inTab = !!call.slot
+  // Nothing connects, and no corner card shows, while the device check is open.
+  const connected = call.active && !call.prejoin
   // The card can only be hidden while the call tab exists to bring it back.
-  const showMini = call.active && !inTab && (!call.miniHidden || !tabOpen)
+  const showMini = connected && !inTab && (!call.miniHidden || !tabOpen)
   const presentingMini = showMini && share.on
-  const target = !call.active ? null
+  const target = !connected ? null
     : inTab ? call.slot
     : showMini && !presentingMini ? miniBody
     : park
@@ -92,7 +110,7 @@ export function CallDock() {
     return () => setParkHandler(null)
   }, [park, host])
 
-  if (!call.active) return null
+  if (!connected) return <IncomingCallWatcher />
 
   // Drag the card by its title bar (buttons still click as usual).
   const onPointerDown = (e) => {
@@ -127,7 +145,7 @@ export function CallDock() {
       {createPortal(
         <div className={cn('h-full w-full', !inTab && 'kashi-call-compact-wrap')}>
           <Suspense fallback={<div className="h-full flex items-center justify-center text-on-dark/70 text-xs gap-2 bg-on-dark-inv"><Loader2 size={14} className="animate-spin" /> Connecting…</div>}>
-            <CallRoom key={call.key} url={call.url} token={call.token} compact={!inTab} micOn={call.micOn}
+            <CallRoom key={call.key} url={call.url} token={call.token} compact={!inTab} micOn={call.micOn} choices={call.choices} meetingId={call.meetingId}
               onLeave={endCall} onShareState={onShareState} onMicState={onMicState} />
           </Suspense>
         </div>,
@@ -140,6 +158,8 @@ export function CallDock() {
           style={{ position: 'fixed', left: -10000, top: 0, width: 640, height: 360, opacity: 0, pointerEvents: 'none', overflow: 'hidden' }} />,
         document.body,
       )}
+
+      <IncomingCallWatcher />
 
       {/* Waiting guests → a toast with Admit / Deny, wherever you are in the app. */}
       {call.meetingId && <LobbyWatcher meetingId={call.meetingId} />}
@@ -155,6 +175,11 @@ export function CallDock() {
             <span className="w-2 h-2 rounded-full bg-status-fail-fg animate-pulse shrink-0" />
             <p className="text-xs font-medium truncate flex-1">{call.title || 'Call'}</p>
             {call.meetingId && <LobbyBadge meetingId={call.meetingId} onClick={showCallTab} />}
+            {call.meetingId && (
+              <button type="button" onClick={toggleInvite} aria-expanded={!!inviteAt}
+                title="Invite people — search colleagues, email a guest, or post the link in a chat"
+                className={cn('p-1 rounded hover:bg-on-dark/10', inviteAt && 'bg-on-dark/15')}><UserPlus size={13} /></button>
+            )}
             <button type="button" onClick={() => mic.toggle?.()} disabled={!mic.toggle}
               aria-pressed={mic.on} title={mic.on ? 'Mute your microphone' : 'Unmute your microphone'}
               className={cn('p-1 rounded disabled:opacity-40',
@@ -191,8 +216,99 @@ export function CallDock() {
         </div>,
         document.body,
       )}
+
+      {showMini && inviteAt && call.meetingId && createPortal(
+        <div className="fixed z-[71]" style={inviteAt}>
+          <CallSharePanel meetingId={call.meetingId} title={call.title} onClose={() => setInviteAt(null)} />
+        </div>,
+        document.body,
+      )}
     </>
   )
+}
+
+/**
+ * Someone is calling you: the notification socket raises "kashi:incoming-call"
+ * for a COLLAB_CALL notification ("X is calling you — join now"), and this
+ * shows a ringing card with Join / Decline wherever you are in the app — and
+ * RINGS (ringtone.js), until you answer, decline, silence it, or the caller
+ * gives up. Not shown for the call you are already in. Meeting invitations
+ * (COLLAB_MEETING) do not ring; only calls do.
+ *
+ * Also the other half of a call's answer ("kashi:call-event"):
+ *   COLLAB_CALL_MISSED    the caller hung up before you answered — the card
+ *                         stops ringing and turns into "Missed call";
+ *   COLLAB_CALL_DECLINED  someone you rang pressed Decline — you are told,
+ *                         instead of waiting for nobody.
+ */
+const ringing = new Map()          // meetingId → { toastId, stop }
+const stopRinging = (meetingId) => {
+  const r = ringing.get(String(meetingId))
+  if (!r) return
+  r.stop()
+  toast.dismiss(r.toastId)
+  ringing.delete(String(meetingId))
+}
+
+function IncomingCallWatcher() {
+  useEffect(() => {
+    const onRing = (e) => {
+      const d = e?.detail || {}
+      if (!d.meetingId) return
+      const s = callStore.get()
+      if (s.active && String(s.meetingId) === String(d.meetingId)) return
+      if (ringing.has(String(d.meetingId))) return
+      const id = `ring-${d.meetingId}`
+      const stop = startRing()
+      ringing.set(String(d.meetingId), { toastId: id, stop })
+      // The card goes away on its own after 45 s; the sound must go with it.
+      const timeout = setTimeout(() => stopRinging(d.meetingId), 45000)
+      const done = () => { clearTimeout(timeout); stopRinging(d.meetingId) }
+      toast((t) => (
+        <div className="flex items-center gap-3">
+          <div className="min-w-0">
+            <p className="text-sm font-medium text-text-primary">Incoming call</p>
+            <p className="text-[11px] text-text-muted line-clamp-2">{d.message || 'You are being called'}</p>
+          </div>
+          <div className="flex items-center gap-1 shrink-0">
+            <button type="button" title="Stop the ringing — the call stays here"
+              onClick={() => { ringing.get(String(d.meetingId))?.stop() }}
+              className="p-1.5 rounded-ctl text-text-muted hover:bg-surface-overlay hover:text-text-primary" aria-label="Silence">
+              <BellOff size={13} />
+            </button>
+            <button type="button"
+              onClick={() => { done(); collabApi.declineCall(d.meetingId).catch(() => {}) }}
+              className="px-2 h-7 rounded-ctl text-xs text-text-secondary hover:bg-surface-overlay">Decline</button>
+            <button type="button" onClick={() => { done(); joinMeetingCall(d.meetingId) }}
+              className="px-2.5 h-7 rounded-ctl text-xs font-medium bg-status-pass-fg text-text-inverse hover:opacity-90">Join</button>
+          </div>
+        </div>
+      ), { id, duration: 45000, icon: '📞' })
+    }
+    const onAnswer = (e) => {
+      const d = e?.detail || {}
+      if (!d.meetingId) return
+      if (d.type === 'COLLAB_CALL_MISSED') {
+        stopRinging(d.meetingId)
+        toast(d.message || 'Missed call', { id: `missed-${d.meetingId}`, icon: '📵', duration: 8000 })
+      } else if (d.type === 'COLLAB_CALL_DECLINED') {
+        toast(d.message || 'Your call was declined', { id: `declined-${d.meetingId}-${d.message || ''}`, icon: '🙅', duration: 6000 })
+      }
+    }
+    window.addEventListener('kashi:incoming-call', onRing)
+    window.addEventListener('kashi:call-event', onAnswer)
+    // Joined that call some other way (the bell, a chat card): stop ringing.
+    const unsub = callStore.subscribe(() => {
+      const s = callStore.get()
+      if (s.active && s.meetingId != null && ringing.has(String(s.meetingId))) stopRinging(s.meetingId)
+    })
+    return () => {
+      window.removeEventListener('kashi:incoming-call', onRing)
+      window.removeEventListener('kashi:call-event', onAnswer)
+      unsub()
+    }
+  }, [])
+  return null
 }
 
 /** What the others see — your shared screen, small, for the presenter. */

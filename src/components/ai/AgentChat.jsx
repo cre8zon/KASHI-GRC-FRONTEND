@@ -13,6 +13,7 @@ import { selectAuth } from '../../store/slices/authSlice'
 import { cn } from '../../lib/cn'
 import { AiOrb } from './AiOrb'
 import AiPolicyCreateModal from './AiPolicyCreateModal'
+import { wallParts } from '../../lib/timeZone'
 
 /**
  * The KashiGuard AI conversation. Used full-page (/ai) and in the side panel.
@@ -157,7 +158,7 @@ function dropBlanks(text) {
 }
 
 function greeting(fullName) {
-  const h = new Date().getHours()
+  const h = wallParts(new Date()).hour      // "Good morning" on the person's clock
   const part = h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening'
   const first = String(fullName || '').trim().split(/\s+/)[0]
   return first ? `${part}, ${first}` : part

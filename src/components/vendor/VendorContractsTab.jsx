@@ -23,6 +23,7 @@ import { useQuery } from '@tanstack/react-query'
 import { Package, AlertTriangle, CalendarClock } from 'lucide-react'
 import { vendorsApi } from '../../api/vendors.api'
 import { cn } from '../../lib/cn'
+import { daysFromToday } from '../../lib/timeZone'
 
 const STATUS_TONE = {
   ACTIVE:     'text-status-pass-fg bg-status-pass-bg',
@@ -42,13 +43,9 @@ function fmtDate(v) {
 /** Whole days from today. Negative means already past. */
 function daysUntil(v) {
   if (!v) return null
-  const then = new Date(v)
-  if (Number.isNaN(then.getTime())) return null
-  // Both floored to midnight, so "tomorrow" is 1 rather than 0.7.
-  const a = new Date(then.getFullYear(), then.getMonth(), then.getDate())
-  const now = new Date()
-  const b = new Date(now.getFullYear(), now.getMonth(), now.getDate())
-  return Math.round((a - b) / 86400000)
+  // Whole calendar days on the person's clock, so "tomorrow" is 1; a plain
+  // date (a contract's end) stays the date it says.
+  return daysFromToday(v)
 }
 
 function ExpiryChip({ endDate, status }) {

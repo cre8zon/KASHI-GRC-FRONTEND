@@ -11,5 +11,8 @@ export const siteAssistantApi = {
   reply:        (enquiryId, body)  => api.post(`${S}/enquiries/${enquiryId}/reply`, { body }),
   unanswered:   (days = 30)        => api.get(`${S}/unanswered`, { params: { days } }),
   pages:        ()                 => api.get(`${S}/pages`),
+  status:       ()                 => api.get(`${S}/status`),
   reindexPosts: ()                 => api.post(`${S}/reindex-posts`),
+  // Read the website now (it also syncs on its own, hourly and after start-up).
+  syncPages:    ()                 => api.post(`${S}/sync-pages`),
 }

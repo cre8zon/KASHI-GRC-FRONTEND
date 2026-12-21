@@ -12,6 +12,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { Sliders, Plus, Check, X } from 'lucide-react'
 import toast from 'react-hot-toast'
 import api from '../../config/axios.config'
+import { wallParts } from '../../lib/timeZone'
 
 /**
  * DashboardPage — main landing page with widget grid and task inbox.
@@ -420,7 +421,7 @@ export default function DashboardPage() {
 }
 
 function getGreeting() {
-  const h = new Date().getHours()
+  const h = wallParts(new Date()).hour      // "Good morning" on the person's clock
   if (h < 12) return 'morning'
   if (h < 17) return 'afternoon'
   return 'evening'

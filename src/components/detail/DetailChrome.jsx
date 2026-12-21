@@ -28,6 +28,7 @@ import api from '../../config/axios.config'
 import { COLOR_MAP } from '../../config/constants'
 import { commentsApi } from '../../api/comments.api'
 import { useEntityDocuments } from '../../hooks/useDocuments'
+import { daysFromToday, formatCalendarDate } from '../../lib/timeZone'
 
 // ─── Colour ──────────────────────────────────────────────────────────────────
 
@@ -109,10 +110,11 @@ const DUE_KEY = /due|deadline|nextreview|next_review|expir|enddate|end_date|plan
 function dateInfo(field, value) {
   const d = new Date(value)
   if (Number.isNaN(d.getTime())) return { text: String(value), sub: null, colorTag: 'blue' }
-  const text = d.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })
+  // A plain date stays the date it says; a timestamp's date is read on the
+  // person's clock (lib/timeZone). Days are counted on that calendar too.
+  const text = formatCalendarDate(value, { day: 'numeric', month: 'short', year: 'numeric' }, 'en-IN')
   if (!DUE_KEY.test(field.fieldKey || '')) return { text, sub: null, colorTag: 'green' }
-  const today = new Date(); today.setHours(0, 0, 0, 0)
-  const days = Math.round((d.setHours(0, 0, 0, 0) - today.getTime()) / 86_400_000)
+  const days = daysFromToday(value)
   if (days < 0)  return { text, sub: `${-days} day${days === -1 ? '' : 's'} overdue`, colorTag: 'red' }
   if (days === 0) return { text, sub: 'due today', colorTag: 'amber' }
   if (days <= 7) return { text, sub: `in ${days} day${days === 1 ? '' : 's'}`, colorTag: 'amber' }

@@ -8,11 +8,16 @@ import App from './App'
 import { store } from './store'
 import { queryClient } from './config/queryClient'
 import { applySavedBrandPreset } from './config/brandPresets'
+import { installRememberedTimeZone } from './lib/timeZone'
 import AnalyticsBridge from './components/analytics/AnalyticsBridge'
 import './index.css'
 
 // Paint the saved pastel brand preset before first render.
 applySavedBrandPreset()
+
+// Show times on the person's own clock from the very first paint (the zone
+// this browser used last time); useTimeZoneSync confirms it with the server.
+installRememberedTimeZone()
 
 ReactDOM.createRoot(document.getElementById('root')).render(
   <React.StrictMode>

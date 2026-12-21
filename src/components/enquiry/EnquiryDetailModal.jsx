@@ -125,8 +125,9 @@ export function EnquiryDetailModal({ id, onClose, config }) {
               )}
 
               <div className="grid grid-cols-2 md:grid-cols-4 gap-4 rounded-card border border-border glass-card p-4">
-                <Field label="Email"><a href={`mailto:${e.email}?subject=${encodeURIComponent(`Re: your ${TYPE_LABEL[e.type]?.toLowerCase() || 'enquiry'} (${e.reference})`)}`} className="text-brand-ink hover:underline inline-flex items-center gap-1"><Mail size={12} />{e.email}</a></Field>
-                <Field label="Phone">{e.phone && <a href={`tel:${e.phone}`} className="inline-flex items-center gap-1"><Phone size={12} />{e.phone}</a>}</Field>
+                {/* Two columns wide, and the address may break anywhere: a long work email has no spaces to wrap at and used to run under Phone. */}
+                <Field label="Email" className="col-span-2"><a href={`mailto:${e.email}?subject=${encodeURIComponent(`Re: your ${TYPE_LABEL[e.type]?.toLowerCase() || 'enquiry'} (${e.reference})`)}`} className="text-brand-ink hover:underline flex items-start gap-1 min-w-0"><Mail size={12} className="shrink-0 mt-1" /><span className="min-w-0 break-all">{e.email}</span></a></Field>
+                <Field label="Phone">{e.phone && <a href={`tel:${e.phone}`} className="flex items-start gap-1 min-w-0"><Phone size={12} className="shrink-0 mt-1" /><span className="min-w-0 break-all">{e.phone}</span></a>}</Field>
                 <Field label="Job title">{e.jobTitle}</Field>
                 <Field label="Company">{e.company}</Field>
                 <Field label="Country">{e.country}</Field>

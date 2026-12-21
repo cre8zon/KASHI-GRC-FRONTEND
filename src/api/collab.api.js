@@ -50,7 +50,14 @@ export const collabApi = {
 
   // ── Meetings (phase 3) ────────────────────────────────────────────────────
   workspaceMeetings: (id)            => api.get(`/v1/collab/workspaces/${id}/meetings`),
-  myMeetings:  (from, to)            => api.get('/v1/collab/meetings', { params: { ...(from ? { from } : {}), ...(to ? { to } : {}) } }),
+  // Filtered in the database. opts: { workspace: id | 'internal', view: 'MEETINGS' | 'CALLS', q, order: 'asc' | 'desc', limit }
+  myMeetings:  (from, to, opts = {}) => api.get('/v1/collab/meetings', { params: {
+    ...(from ? { from } : {}), ...(to ? { to } : {}),
+    ...Object.fromEntries(Object.entries(opts).filter(([, v]) => v !== undefined && v !== null && v !== '')),
+  } }),
+  // The call's chat, kept on the meeting.
+  meetingChat:    (mid)              => api.get(`/v1/collab/meetings/${mid}/chat`),
+  recordCallChat: (mid, messages)    => api.post(`/v1/collab/meetings/${mid}/chat`, { messages }),
   meetingOptions: ()                 => api.get('/v1/collab/meetings/options'),
   eligibleAttendees: (workspaceId, programmeId) => api.get('/v1/collab/meetings/eligible-attendees',
                                           { params: { ...(workspaceId ? { workspaceId } : {}), ...(programmeId ? { programmeId } : {}) } }),
@@ -64,13 +71,23 @@ export const collabApi = {
   callOptions: ()                    => api.get('/v1/collab/calls/options'),
   callNow:     (body)                => api.post('/v1/collab/calls', body),
   joinMeeting: (mid)                 => api.post(`/v1/collab/meetings/${mid}/join`),
+  declineCall: (mid)                 => api.post(`/v1/collab/calls/${mid}/decline`),
+  leftCall:    (mid)                 => api.post(`/v1/collab/calls/${mid}/left`),
   rooms:       ()                    => api.get('/v1/collab/rooms'),
   createRoom:  (body)                => api.post('/v1/collab/rooms', body),
   updateRoom:  (rid, body)           => api.patch(`/v1/collab/rooms/${rid}`, body),
   joinRoom:    (rid)                 => api.post(`/v1/collab/rooms/${rid}/join`),
   room:        (rid)                 => api.get(`/v1/collab/rooms/${rid}`),
   scheduleInRoom: (rid, body)        => api.post(`/v1/collab/rooms/${rid}/meetings`, body),
-  cancelSeries: (mid)                => api.post(`/v1/collab/meetings/${mid}/cancel-series`),
+  // Ends a repeating meeting: the occurrences AFTER this one (includeThis: this one too).
+  cancelSeries: (mid, includeThis)   => api.post(`/v1/collab/meetings/${mid}/cancel-series`, null,
+                                          { params: includeThis ? { includeThis: true } : {} }),
+  respond:     (mid, response)       => api.post(`/v1/collab/meetings/${mid}/respond`, { response }),
+  meetingIcs:  (mid)                 => api.get(`/v1/collab/meetings/${mid}/ics`, { responseType: 'blob' }),
+  removeRoomSchedule: (rid)          => api.delete(`/v1/collab/rooms/${rid}/schedule`),
+  saveRoomNotes: (rid, notes)        => api.put(`/v1/collab/rooms/${rid}/notes`, { notes }),
+  // Add people to a call: userIds are rung (or told they are invited), emails get the link.
+  invitePeople: (meetingId, { userIds = [], emails = [] }) => api.post('/v1/collab/calls/invite', { meetingId, userIds, emails }),
 
   // ── Call links & guests ───────────────────────────────────────────────────
   // The call's shareable link (created on first ask) and, for whoever runs the

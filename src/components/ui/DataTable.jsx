@@ -23,6 +23,7 @@ import { cn } from '../../lib/cn'
 import { formatDate, truncate } from '../../utils/format'
 import api from '../../config/axios.config'
 import { getUserLabel } from '../../lib/userLookup'
+import { wallParts } from '../../lib/timeZone'
 
 // ── Plain-cell formatting ─────────────────────────────────────────────────
 // Most module columns are configured as plain text, so the raw API value was
@@ -54,14 +55,23 @@ const humanise = (v) => {
   const t = String(v).replace(/_/g, ' ').toLowerCase()
   return t.charAt(0).toUpperCase() + t.slice(1)
 }
-// Local date as "18 Sep 2026" plus "22:23" — short, unambiguous, and the
-// same width on every row (Intl's en-IN gives "18 Sept 2026, 10:23 pm").
+// "18 Sep 2026" plus "22:23" — short, unambiguous, and the same width on
+// every row (Intl's en-IN gives "18 Sept 2026, 10:23 pm"). A plain date stays
+// the date it says; a timestamp is read on the person's clock (lib/timeZone),
+// not the computer's — the same clock as their emails and reminders.
 function splitDate(val) {
-  const d = new Date(val.length === 10 ? val + 'T00:00:00' : val)
-  if (isNaN(d)) return { day: val, time: '' }
-  const day = `${String(d.getDate()).padStart(2, '0')} ${MONTHS[d.getMonth()]} ${d.getFullYear()}`
-  const time = val.length > 10 ? `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}` : ''
-  return { day, time }
+  if (val.length === 10) {
+    const [y, m, d] = val.split('-').map(Number)
+    if (!y || !m || !d) return { day: val, time: '' }
+    return { day: `${String(d).padStart(2, '0')} ${MONTHS[m - 1]} ${y}`, time: '' }
+  }
+  const at = new Date(val)
+  if (isNaN(at)) return { day: val, time: '' }
+  const p = wallParts(at)
+  return {
+    day: `${String(p.day).padStart(2, '0')} ${MONTHS[p.month - 1]} ${p.year}`,
+    time: `${String(p.hour).padStart(2, '0')}:${String(p.minute).padStart(2, '0')}`,
+  }
 }
 // What the cell will show, as text — used to size the column.
 function cellText(col, val) {

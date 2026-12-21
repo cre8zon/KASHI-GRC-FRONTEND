@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
+import { useSelector } from 'react-redux'
+import { selectAuth } from '../../store/slices/authSlice'
 import { useQuery } from '@tanstack/react-query'
 import { FileText, Download, Eye, Video, ExternalLink, Loader2, Image as ImageIcon, FileSpreadsheet, FileArchive, FileAudio, FileVideo, Presentation, FileCode } from 'lucide-react'
 import api from '../../config/axios.config'
@@ -263,24 +265,50 @@ function CallLinkCard({ code }) {
   const navigate = useNavigate()
   const [joining, setJoining] = useState(false)
   const { data } = useQuery({
-    queryKey: ['collab-call-link-preview', code], queryFn: () => collabApi.callLinkPreview(code), staleTime: 30e3, retry: false,
+    queryKey: ['collab-call-link-preview', code], queryFn: () => collabApi.callLinkPreview(code), staleTime: 20e3, refetchInterval: 30e3, retry: false,
   })
   const p = unwrapOne(data)
+  const { userId } = useSelector(selectAuth)
   const active = !!p?.active
+  // A call: "Live · 3 in" while it is on, "Ended · 12 min" after (it can still be picked up again).
+  // MISSED: nobody answered — the caller reads "No answer", everyone else "Missed call".
+  const missed = p?.callState === 'MISSED'
+  const ended = p?.callState === 'ENDED' || missed
+  const live = active && !ended && (p?.callState === 'LIVE' || (p?.liveCount ?? 0) > 0)
+  const reason = { REPLACED: 'Link replaced', CANCELLED: 'Cancelled', ENDED: 'Over', ARCHIVED: 'Room archived', NOT_FOUND: 'Link not valid' }[p?.reason] || 'Link not valid'
   return (
     <div className={cardCls}>
       <div className="flex items-center gap-1.5 text-[11px] text-text-muted">
-        <Video size={11} /> Call link{p?.kind === 'ROOM' ? ' · room' : ''}
+        <Video size={11} /> {p?.isCall ? 'Call' : p?.kind === 'ROOM' ? 'Room call' : 'Meeting call'}
+        {p?.startsAt && <span>· {new Date(p.startsAt).toLocaleString(undefined, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}</span>}
       </div>
       <p className="text-sm font-medium text-text-primary truncate mt-0.5">{p ? (p.title || 'Call') : 'Loading…'}</p>
       <div className="flex items-center gap-2 mt-1.5">
-        {p && !active && <Badge label="Link expired" colorTag="gray" />}
+        {p && !active && <Badge label={reason} colorTag="gray" />}
+        {live && (
+          <span className="inline-flex items-center gap-1 text-[11px] font-medium text-status-pass-fg">
+            <span className="w-1.5 h-1.5 rounded-full bg-status-pass-fg animate-pulse" aria-hidden />
+            Live{p.liveCount ? ` · ${p.liveCount} in` : ''}
+          </span>
+        )}
+        {active && missed && (
+          <span className="text-[11px] font-medium text-status-fail-fg">
+            {String(p.callerId) === String(userId) ? 'No answer' : 'Missed call'}
+          </span>
+        )}
+        {active && ended && !missed && <span className="text-[11px] text-text-muted">Ended{p.durationMinutes ? ` · ${p.durationMinutes} min` : ''}</span>}
         <span className="flex-1" />
         {active && (
           <button type="button" disabled={joining}
             onClick={async () => { setJoining(true); try { await openCallLink(code, navigate) } finally { setJoining(false) } }}
             className="inline-flex items-center gap-1 rounded-ctl bg-brand-500 text-brand-on px-2 py-0.5 text-xs font-medium hover:opacity-90 disabled:opacity-60">
-            {joining ? <Loader2 size={12} className="animate-spin" /> : <Video size={12} />} Join
+            {joining ? <Loader2 size={12} className="animate-spin" /> : <Video size={12} />} {missed ? 'Call back' : ended ? 'Call again' : 'Join'}
+          </button>
+        )}
+        {p?.meetingId && (
+          <button type="button" onClick={() => navigate(`/collaboration/meetings/${p.meetingId}`)}
+            className="inline-flex items-center gap-1 text-xs text-text-secondary hover:text-text-primary">
+            <ExternalLink size={11} /> Notes
           </button>
         )}
       </div>
@@ -347,7 +375,9 @@ function MeetingCard({ id }) {
   const isCall = m?.kind === 'CALL'
   const live = !!m && callOpen(m)
   const st = !m ? null
-    : isCall ? (m.status === 'CANCELLED' ? MEETING_STATUS.CANCELLED : live ? null : { label: 'Ended', color: 'gray' })
+    : isCall ? (m.status === 'CANCELLED' ? MEETING_STATUS.CANCELLED : live ? null
+      : m.callState === 'MISSED' ? { label: 'Missed call', color: 'red' }
+      : { label: `Ended${m.durationMinutes ? ` · ${m.durationMinutes} min` : ''}`, color: 'gray' })
     : MEETING_STATUS[m.status]
   return (
     <div className={cardCls}>
