@@ -31,6 +31,7 @@ import { CheckCircle2, Send, RefreshCw, Loader2 } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { Modal } from '../ui/Modal'
 import { Button } from '../ui/Button'
+import { CertificateRequirementCheck, useCertificateStatus } from './VendorCertificatesPanel'
 import { cn } from '../../lib/cn'
 import { assessmentsApi } from '../../api/assessments.api'
 
@@ -72,6 +73,8 @@ const pctText = (s) => (s?.compliancePct == null ? '—' : `${s.compliancePct}%`
 
 export function AssessmentRiskRatingDialog({ entityId, taskId, onClose, onDone }) {
   const { data: s, isLoading } = useScoreSummary(entityId)
+  const { data: certStatus } = useCertificateStatus(s?.vendorId)
+  const certBlocked = certStatus?.allMet === false
   const suggested = s?.suggestedRiskRating || null
   const [rating, setRating] = useState(null)
   const [saving, setSaving] = useState(false)
@@ -136,8 +139,12 @@ export function AssessmentRiskRatingDialog({ entityId, taskId, onClose, onDone }
             </p>
           </div>
 
+          {/* The vendor's tier may require a current SOC 2 / ISO 27001. The
+              server refuses the approval without it; this says so first. */}
+          <CertificateRequirementCheck vendorId={s?.vendorId} />
+
           <Button variant="primary" icon={CheckCircle2} onClick={submit} loading={saving}
-            disabled={!rating} className="w-full">
+            disabled={!rating || certBlocked} className="w-full">
             Approve review with {rating || '…'} rating
           </Button>
         </div>

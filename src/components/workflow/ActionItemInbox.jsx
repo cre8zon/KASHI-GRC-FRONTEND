@@ -29,6 +29,7 @@
  */
 
 import { useMemo } from 'react'
+import toast from 'react-hot-toast'
 import { useQuery } from '@tanstack/react-query'
 import { useOpenInTab } from '../../hooks/useOpenInTab'
 import { useSelector } from 'react-redux'
@@ -95,7 +96,9 @@ export function ActionItemInbox({ filterFn }) {
   return (
     <div>
       {entries.map(e => (
-        <InboxRow key={e.key} entry={e} onOpen={(x) => openInTab(x.route)} />
+        <InboxRow key={e.key} entry={e} onOpen={(x) => x.route
+          ? openInTab(x.route)
+          : toast.error('This item has no screen linked to it yet. Ask your administrator to set where it opens.')} />
       ))}
     </div>
   )

@@ -47,6 +47,18 @@ import AssessmentReportsTab  from '../../components/vendor/AssessmentReportsTab'
 import RestartWorkflowWizard from '../../components/vendor/RestartWorkflowWizard'
 import { AssessmentRiskRatingDialog, AssessmentConsolidateDialog } from '../../components/vendor/AssessmentScoreDialogs'
 import VendorAssessmentsTab  from '../../components/vendor/VendorAssessmentsTab'
+import { VendorImportModal }        from '../../components/vendor/VendorImportModal'
+import { ReassessmentPanel }        from '../../components/vendor/ReassessmentPanel'
+import { VendorStatusBanner }       from '../../components/vendor/VendorStatusBanner'
+import { VendorOverviewBand }       from '../../components/vendor/VendorOverviewBand'
+import { VendorCertificatesPanel, VendorOwnCertificates } from '../../components/vendor/VendorCertificatesPanel'
+import { usePermission }            from '../../hooks/usePermission'
+import { VendorLibraryEnrichmentTab } from '../../components/vendor/VendorLibraryEnrichmentTab'
+import { VendorRiskRubricModal }   from '../../components/vendor/VendorRiskRubricModal'
+import { VendorRiskTab }           from '../../components/vendor/VendorRiskTab'
+import { VendorTiersModal }        from '../../components/vendor/VendorTiersModal'
+import { VendorDiscoveryPanel }    from '../../components/vendor/VendorDiscoveryPanel'
+import { VendorMonitoringTab }     from '../../components/vendor/VendorMonitoringTab'
 import TemplateSelectionPanel from '../../components/vendor/TemplateSelectionPanel'
 import VendorTeamTab         from '../../components/vendor/VendorTeamTab'
 import VendorContractsTab    from '../../components/vendor/VendorContractsTab'
@@ -104,6 +116,78 @@ const ROW_ACTION_COMPONENTS = {
   AssessmentRiskRatingDialog,
   AssessmentConsolidateDialog,
 }
+
+/**
+ * SOC 2 / ISO 27001 certificates on the vendor record. Managing them needs
+ * vendor.lifecycle (checked again by the server); everyone who can open the
+ * vendor can see them.
+ */
+function VendorCertificatesTab({ entity }) {
+  const { hasPermission, isSystem } = usePermission()
+  const vendorId = entity?.id ?? entity?.vendorId
+  const canManage = hasPermission('vendor.lifecycle') || isSystem()
+  return (
+    <div className="p-4">
+      <VendorCertificatesPanel vendorId={vendorId} canManage={canManage} />
+    </div>
+  )
+}
+
+/** Monitoring signals; acknowledging needs vendor.lifecycle (checked again by the server). */
+function VendorMonitoringSection({ entity }) {
+  const { hasPermission, isSystem } = usePermission()
+  return <VendorMonitoringTab vendorId={entity?.id ?? entity?.vendorId}
+    canManage={hasPermission('vendor.lifecycle') || isSystem()} />
+}
+
+/** Inherent risk under the organisation's rubric; factors editable with vendor.lifecycle or vendor.edit. */
+function VendorInherentRiskTab({ entity }) {
+  const { hasPermission, isSystem } = usePermission()
+  const canEdit = hasPermission('vendor.lifecycle') || hasPermission('vendor.edit') || isSystem()
+  return <VendorRiskTab vendorId={entity?.id ?? entity?.vendorId} canEdit={canEdit} />
+}
+
+/**
+ * Toolbar counterpart: `{"__toolbarComponent": "VendorImportModal"}` on a list
+ * toolbar action opens a component that needs no row (an importer). A separate
+ * key from __component on purpose — __component marks an action as row-scoped
+ * (see isRowScopedAction), and reusing it would hide the button from the
+ * toolbar. Rendered as <Comp open onClose />.
+ */
+const TOOLBAR_COMPONENTS = {
+  VendorImportModal,
+  VendorRiskRubricModal,
+  VendorTiersModal,
+}
+
+/**
+ * Module-specific bands above a list, keyed by entity type. The generic bands
+ * (workflow, KPIs, filters) are configured; these are the ones a module needs
+ * that configuration cannot express. Each receives the list's filters and the
+ * writer for them, and renders nothing when it has nothing to say.
+ */
+function ModuleListExtras({ entityType, viewerSides, activeFilters, onFilter }) {
+  const { hasPermission, isSystem } = usePermission()
+  const ownVendorId = useSelector(selectVendorId)
+  // A vendor's own users keep their SOC 2 / ISO certificates current from
+  // their assessment list — the organisation's approval can depend on them.
+  if (entityType === 'VENDOR_ASSESSMENT') {
+    return ownVendorId && viewerSides.includes('VENDOR') && !viewerSides.includes('ORGANIZATION')
+      ? <VendorOwnCertificates vendorId={ownVendorId} className="" />
+      : null
+  }
+  if (entityType !== 'VENDOR') return null
+  // The vendor programme is the organisation's view; vendor users never get it.
+  if (viewerSides.includes('VENDOR')) return null
+  const canManage = hasPermission('vendor.lifecycle') || isSystem()
+  return (
+    <>
+      <VendorOverviewBand activeFilters={activeFilters} onFilter={onFilter} />
+      <VendorDiscoveryPanel canManage={canManage} />
+      <ReassessmentPanel canManage={canManage} className="" />
+    </>
+  )
+}
 import { Badge, DynamicBadge } from '../../components/ui/Badge'
 import { COLOR_MAP } from '../../config/constants'
 import { Modal, ConfirmDialog } from '../../components/ui/Modal'
@@ -122,7 +206,7 @@ import { useNavigation } from '../../hooks/useUIConfig'
 import { commentsApi } from '../../api/comments.api'
 import { useSelector, useDispatch } from 'react-redux'
 import { selectActiveTabId, saveSubTab, selectActiveSubTab } from '../../store/slices/tabsSlice'
-import { selectAuth, selectRoleSides } from '../../store/slices/authSlice'
+import { selectAuth, selectRoleSides, selectVendorId } from '../../store/slices/authSlice'
 import { previousEntry } from '../../components/layout/navTrail'
 import {
   SEMANTIC_COLORS, Breadcrumb, navTrailFor, ActionBar, RecordHero, ActionButton, FieldCards, Chip, badgeFor, isEmptyValue,
@@ -319,11 +403,15 @@ export default function UniversalModulePage() {
   }, [_isBareEngagementList]) // eslint-disable-line
   const parentId      = params.parentId || null
 
-  const { data: bpRes, isLoading: bpLoading, isError: bpError } = useBlueprint(entityType)
+  // The error itself, not just "it failed": ServerErrorState reads its status
+  // and code. Passing the isError boolean made every failure here, a 403 for a
+  // module the organisation has not switched on included, read as "the server
+  // is not responding".
+  const { data: bpRes, isLoading: bpLoading, isError: bpFailed, error: bpError } = useBlueprint(entityType)
   const bp = bpRes?.data || bpRes
 
   if (bpLoading) return <LoadingState />
-  if (bpError)   return <ServerErrorState error={bpError} />
+  if (bpFailed)  return <ServerErrorState error={bpError} entityType={entityType} />
   if (!bp) return <NotFoundState entityType={entityType} />
 
   // ── Resolve API base path — substitute parentId if blueprint defines parentContextJson ──
@@ -416,6 +504,8 @@ function ModuleListView({ bp }) {
   }, [bp.fieldsSchemaJson, bp.entityType])
   const [importOpen,  setImportOpen]  = useState(false)
   const [aiDraftOpen, setAiDraftOpen] = useState(false)
+  // Name of the TOOLBAR_COMPONENTS entry currently open, if any.
+  const [toolbarComponent, setToolbarComponent] = useState(null)
   // Origin filter — GLOBAL | ORG | '' (both). In the URL with the other list
   // state so it survives refresh and Back, and only rendered when the list
   // actually reports an origin, so no other module grows a stray filter.
@@ -931,6 +1021,16 @@ function ModuleListView({ bp }) {
         .filter(([k]) => !k.startsWith('__'))
         .map(([k, v]) => [k, typeof v === 'string' ? sub(v) : v]))
 
+    // The header's confirmation modal collects remarks; the row menu used to
+    // ignore the flag, so a row action that needs a reason (Suspend, Offboard)
+    // was sent without one. window.prompt to match the window.confirm above.
+    // Cancel or an empty answer aborts.
+    if (action.requiresRemarks) {
+      const text = window.prompt(`${action.label} — reason (required)`)
+      if (text == null || !String(text).trim()) return
+      body.remarks = String(text).trim()
+    }
+
     setRowActing(`${row.id}:${action.actionKey}`)
     try {
       await api({ method: action.httpMethod || 'POST', url: sub(action.apiEndpoint), data: body })
@@ -1055,6 +1155,13 @@ function ModuleListView({ bp }) {
           // Configured actions, filtered per row by allowed_statuses_json so a
           // Suspend button does not appear on an already-suspended vendor.
           const configured = rowMenuActions.filter(a => {
+            // __hideIfField works on rows as it does on the detail header: an
+            // "Add to my vendors" button disappears from a library row the
+            // organisation has already added.
+            try {
+              const m = JSON.parse(a.payloadTemplateJson || '{}')
+              if (m.__hideIfField && row[m.__hideIfField]) return false
+            } catch { /* malformed payload: fall through to the status check */ }
             if (!a.allowedStatusesJson) return true
             try {
               const allowed = JSON.parse(a.allowedStatusesJson)
@@ -1079,6 +1186,7 @@ function ModuleListView({ bp }) {
                 return (
                   <button
                     key={a.id ?? a.actionKey}
+                    data-testid={`row-action-${a.actionKey}`}
                     onClick={(e) => { e.stopPropagation(); runRowMenuAction(a, row) }}
                     disabled={rowActing === busyKey}
                     title={a.label}
@@ -1146,6 +1254,11 @@ function ModuleListView({ bp }) {
     if (meta.__formKey) { setListFormAction(action); return }
     if (meta.__navRoute) { navigate(meta.__navRoute); return }
     if (meta.__openImport) { setImportOpen(true); return }
+    if (meta.__toolbarComponent) {
+      if (TOOLBAR_COMPONENTS[meta.__toolbarComponent]) setToolbarComponent(meta.__toolbarComponent)
+      else toast.error(`${action.label}: no component called ${meta.__toolbarComponent}`)
+      return
+    }
     // {"__aiDraft": true} — same shape as __openImport: a payload flag flips a
     // boolean and a sibling modal renders. Keeps the AI flow inside the module
     // screen rather than breaking to a full page, which is how every other
@@ -1312,6 +1425,7 @@ function ModuleListView({ bp }) {
               const actionLabel = String(action.label || '').replace(/^\s*\+\s*/, '')
               return (
               <Button key={action.id} size="sm"
+                data-testid={`action-${action.actionKey}`}
                 variant={action.variant === 'secondary' ? 'secondary' : 'primary'}
                 icon={ListIcon}
                 // Same treatment the detail-screen actions already had: the
@@ -1357,6 +1471,8 @@ function ModuleListView({ bp }) {
           )}
           <KpiBand entityType={bp.entityType} activeFilters={listFilters}
             onFilter={(f) => writeUrl({ ...f, page: null })} />
+          <ModuleListExtras entityType={bp.entityType} viewerSides={listRoleSides}
+            activeFilters={listFilters} onFilter={(f) => writeUrl({ ...f, page: null })} />
           <FilterChips filters={listFilters}
             onRemove={(k) => writeUrl({ [k]: null, page: null })}
             onClear={() => writeUrl({ ...Object.fromEntries(Object.keys(listFilters).map(k => [k, null])), page: null })} />
@@ -1402,7 +1518,7 @@ function ModuleListView({ bp }) {
                     <span className="text-brand-ink font-medium">{selectedIds.length} selected</span>
                     <div className="flex items-center gap-2">
                       {bulkActions.map(a => (
-                        <Button key={a.id} size="sm" variant="secondary"
+                        <Button key={a.id} size="sm" variant="secondary" data-testid={`bulk-action-${a.actionKey}`}
                           // Button already disables itself while loading and
                           // renders loadingText, so no need to reimplement either.
                           loading={bulkRunning === a.id}
@@ -1541,6 +1657,17 @@ function ModuleListView({ bp }) {
         </label>
       </ConfirmDialog>
       )}
+
+      {/* Toolbar components — see TOOLBAR_COMPONENTS. */}
+      {toolbarComponent && (() => {
+        const Comp = TOOLBAR_COMPONENTS[toolbarComponent]
+        return Comp ? (
+          <Comp open onClose={() => {
+            setToolbarComponent(null)
+            qc.invalidateQueries({ queryKey: ['module-list', bp.apiBasePath] })
+          }} />
+        ) : null
+      })()}
 
       {/* TestPolicyCsvImportModal — sibling, not nested inside bp.createFormKey */}
       {importOpen && (
@@ -1694,7 +1821,7 @@ function ModuleListView({ bp }) {
                 // created here, a background job was queued. The server's own
                 // message says what happened; fall back to the generic one.
                 toast.success(res?.message || res?.data?.message
-                  || `${entitySingular} created`)
+                  || (meta.__prefillFromEntity ? `${listFormAction.label} — done` : `${entitySingular} created`))
                 setListFormAction(null)  // close only after success
               }}
               // The button states the consequence rather than repeating the
@@ -1704,7 +1831,10 @@ function ModuleListView({ bp }) {
               // "Edit details" on the button of an edit form describes the
               // screen, not what pressing it does. On a row edit the verb is
               // Save.
-              submitLabel={listFormAction.__rowId != null ? 'Save changes' : (values) =>
+              // A row action that CREATES from the row (prefilled from it, e.g.
+              // "Add to my vendors" on a library row) is not an edit: its button
+              // keeps the action's own label instead of "Save changes".
+              submitLabel={listFormAction.__rowId != null && !meta.__prefillFromEntity ? 'Save changes' : (values) =>
                 listFormAction.actionKey === 'CUSTOMISE_ALL_POLICIES'
                   ? (values?.approve ? 'Adopt and approve all' : 'Adopt as drafts')
                   : listFormAction.label}
@@ -3391,6 +3521,7 @@ function ModuleDetailView({ bp, id, entityType, embedded = false, onClose, drawe
     return (
     <Button
       key={action.id}
+      data-testid={`action-${action.actionKey}`}
       // One size for every action button on the record — task bar and header
       // alike (ActionButton is h-8 / text-xs); the main one stands out by its
       // fill, not by being bigger.
@@ -3537,6 +3668,10 @@ function ModuleDetailView({ bp, id, entityType, embedded = false, onClose, drawe
         {/* The task bar now sits inside the hero, under the title and above
             the summary tiles: identity first, then what to do about it. */}
         {headerZone}
+        {/* An offboarded or suspended vendor says so, with when, who and why. */}
+        {bp.entityType === 'VENDOR' && entity?.id && (
+          <VendorStatusBanner vendorId={entity.id} status={entity.status} />
+        )}
         {/* Steps ahead whose roles nobody holds — and where their tasks will
             land instead. Gone as soon as every role has someone. */}
         {!embedded && (wfSummary?.instanceId || vc.workflowInstanceId) && (
@@ -3567,7 +3702,7 @@ function ModuleDetailView({ bp, id, entityType, embedded = false, onClose, drawe
         {/* Inside the rounded bar the active tab is a tinted pill; an underline
             would run into the bar's own rounded edge. */}
         {visibleTabs.map(t => (
-          <button key={t.key} role="tab" aria-selected={tab === t.key} onClick={() => setTab(t.key)}
+          <button key={t.key} role="tab" aria-selected={tab === t.key} data-testid={`tab-${t.key}`} onClick={() => setTab(t.key)}
             className={cn(
               'relative shrink-0 flex items-center gap-1.5 px-3 h-8 rounded-ctl text-[13px] transition-colors',
               tab === t.key
@@ -3687,9 +3822,10 @@ function ModuleDetailView({ bp, id, entityType, embedded = false, onClose, drawe
           subtitle={confirmAction.action.confirmationMessage || 'Please confirm this action.'}
           footer={
             <div className="flex justify-end gap-2">
-              <Button variant="secondary" size="sm" onClick={() => setConfirmAction(null)}>Cancel</Button>
+              <Button variant="secondary" size="sm" data-testid="confirm-cancel" onClick={() => setConfirmAction(null)}>Cancel</Button>
               <Button
                 size="sm"
+                data-testid="confirm-action"
                 variant={confirmAction.action.variant || 'primary'}
                 loading={actingId === confirmAction.action.id}
                 onClick={() => { executeAction(confirmAction.action, confirmAction.remarks); setConfirmAction(null) }}
@@ -3705,6 +3841,7 @@ function ModuleDetailView({ bp, id, entityType, embedded = false, onClose, drawe
                 Remarks <span className="text-status-fail-fg">*</span>
               </label>
               <textarea
+                data-testid="confirm-remarks"
                 value={confirmAction.remarks}
                 onChange={e => setConfirmAction(prev => ({ ...prev, remarks: e.target.value }))}
                 rows={3}
@@ -4035,7 +4172,13 @@ function CustomTabContent({ tabKey, tabReadOnly = false, detailScreenKey, entity
     'fill', 'review', 'my-review', 'my_review',
     // VENDOR detail tabs — same reason: they render from components/vendor, so
     // their form key does not exist and the query would 404 on every open.
-    'assessments', 'team', 'contracts',
+    'assessments', 'team', 'contracts', 'certificates',
+    // VENDOR_LIBRARY: AI enrichment and network link, from components/vendor.
+    'enrichment',
+    // VENDOR: inherent risk under the organisation's rubric.
+    'inherent-risk',
+    // VENDOR: monitoring signals.
+    'monitoring',
     // Report VERSIONS, rendered by AssessmentReportsTab. Same reason again:
     // there is no vendor_assessment_detail_tab_reports form to fetch.
     'reports',
@@ -4100,6 +4243,12 @@ function CustomTabContent({ tabKey, tabReadOnly = false, detailScreenKey, entity
     if (tabKey === 'assessments') return <VendorAssessmentsTab entity={entity} vc={vc} />
     if (tabKey === 'team')        return <VendorTeamTab        entity={entity} vc={vc} />
     if (tabKey === 'contracts')   return <VendorContractsTab   entity={entity} vc={vc} />
+    if (tabKey === 'certificates') return <VendorCertificatesTab entity={entity} />
+    if (tabKey === 'inherent-risk') return <VendorInherentRiskTab entity={entity} />
+    if (tabKey === 'monitoring')    return <VendorMonitoringSection entity={entity} />
+  }
+  if (entityType === 'VENDOR_LIBRARY' && tabKey === 'enrichment') {
+    return <VendorLibraryEnrichmentTab entity={entity} />
   }
 
   // VENDOR_ASSESSMENT — the v2 assessment tabs
@@ -4892,7 +5041,7 @@ function NotFoundState({ entityType }) {
  * down on a task the platform put in their own inbox sends them to reload,
  * which cannot help, instead of to the one control that can.
  */
-function ServerErrorState({ error }) {
+function ServerErrorState({ error, entityType }) {
   const navigate     = useNavigate()
   // The axios interceptor rejects with the API error body, not the axios error,
   // so error.response does not exist here — reading it was why every 403 still
@@ -4904,7 +5053,11 @@ function ServerErrorState({ error }) {
   const serverMsg    = error?.message
   const memberships  = useSelector(st => st.auth.memberships) || []
   const activeTenant = useSelector(st => st.auth.tenantId)
+  const tenantName   = useSelector(st => st.auth.tenantName)
   const switchTenant = useSwitchTenant({ silent: true })
+  // The organisation does not have this module switched on: say that, and who
+  // can change it, instead of "no access to this record" or "server down".
+  const notLicensed  = code === 'FEATURE_NOT_LICENSED'
 
   const forbidden = status === 403
     || /ACCESS_DENIED|NOT_ACCESSIBLE|ADMIN_ONLY|MEMBERSHIP_INACTIVE|FORBIDDEN/.test(code || '')
@@ -4932,6 +5085,10 @@ function ServerErrorState({ error }) {
     && Number(ownerTenantId) !== Number(activeTenant)
 
   const autoFired = useRef(false)
+  const moduleName = entityType
+    ? entityType.toLowerCase().split('_').map((w, i) => (i === 0 ? w[0].toUpperCase() + w.slice(1) : w)).join(' ')
+    : 'This module'
+
   useEffect(() => {
     if (!canAutoSwitch || autoFired.current) return
     autoFired.current = true            // one token reissue, not one per render
@@ -4950,6 +5107,25 @@ function ServerErrorState({ error }) {
       </div>
     )
   }
+  if (notLicensed) {
+    return (
+      <div className="flex flex-col items-center justify-center h-64 gap-4 text-center">
+        <div className="w-12 h-12 rounded-card bg-status-warn-bg border border-status-warn-fg/30 flex items-center justify-center">
+          <Lock size={20} className="text-status-warn-fg" strokeWidth={1.5} />
+        </div>
+        <div>
+          <p className="text-sm font-medium text-text-secondary">
+            {moduleName} isn't switched on for {tenantName || 'this organisation'}
+          </p>
+          <p className="text-xs text-text-muted mt-1 max-w-sm">
+            Ask your KashiGuard administrator to enable it for this organisation.
+          </p>
+        </div>
+        <Button size="sm" variant="secondary" onClick={() => navigate(-1)}>Go back</Button>
+      </div>
+    )
+  }
+
   // Only offer a switch when there is somewhere to switch TO. A guest denied by
   // engagement scope is already in the right tenant, and offering to switch
   // would send them round a loop that ends in the same 403.

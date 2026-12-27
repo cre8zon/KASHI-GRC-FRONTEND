@@ -271,7 +271,7 @@ export function DynamicForm({ formKey, onSubmit, defaultValues = {}, extraConfig
   }
 
   return (
-    <form onSubmit={handleSubmit(handleFormSubmit)} className="flex flex-col gap-4">
+    <form onSubmit={handleSubmit(handleFormSubmit)} data-testid={`form-${formKey}`} className="flex flex-col gap-4">
       {serverError && (
         <div className="flex items-start gap-2.5 px-3 py-2.5 rounded-card bg-status-fail-bg border border-status-fail-bd text-xs text-status-fail-fg">
           <AlertTriangle size={14} className="mt-0.5 shrink-0" />
@@ -356,7 +356,7 @@ export function DynamicForm({ formKey, onSubmit, defaultValues = {}, extraConfig
           const custom = customFields?.[field.fieldKey]
           if (custom) {
             return (
-              <div key={field.id ?? field.fieldKey} className={`col-span-${field.gridCols || 12}`}>
+              <div key={field.id ?? field.fieldKey} data-testid={`field-${field.fieldKey}`} className={`col-span-${field.gridCols || 12}`}>
                 <FieldWrapper label={field.label} isRequired={field.isRequired} helperText={field.helperText}
                               error={errorFor(field.fieldKey)?.message} type={field.fieldType}>
                   <Controller name={field.fieldKey} control={control} render={({ field: f }) =>
@@ -368,7 +368,7 @@ export function DynamicForm({ formKey, onSubmit, defaultValues = {}, extraConfig
             )
           }
           return (
-            <div key={field.id ?? field.fieldKey} className={`col-span-${field.gridCols || 12}`}>
+            <div key={field.id ?? field.fieldKey} data-testid={`field-${field.fieldKey}`} className={`col-span-${field.gridCols || 12}`}>
               <FormField
                 field={field}
                 register={register}
@@ -387,7 +387,7 @@ export function DynamicForm({ formKey, onSubmit, defaultValues = {}, extraConfig
       </div>
       <div className="flex items-center justify-between pt-2">
         {isWizard && stepIdx > 0 ? (
-          <Button type="button" variant="secondary"
+          <Button type="button" variant="secondary" data-testid="form-back"
                   onClick={() => setStepIdx(i => Math.max(0, i - 1))}>
             Back
           </Button>
@@ -405,9 +405,9 @@ export function DynamicForm({ formKey, onSubmit, defaultValues = {}, extraConfig
             is there to prevent.
           */}
           {isLastStep ? (
-            <Button type="submit" loading={loading || isSubmitting} loadingText="Saving…" disabled={loading || isSubmitting}>{typeof submitLabel === 'function' ? submitLabel(watchedValues) : submitLabel}</Button>
+            <Button type="submit" data-testid="form-submit" loading={loading || isSubmitting} loadingText="Saving…" disabled={loading || isSubmitting}>{typeof submitLabel === 'function' ? submitLabel(watchedValues) : submitLabel}</Button>
           ) : (
-            <Button type="button" onClick={goNext} loading={stepChecking} loadingText="Checking…">Next</Button>
+            <Button type="button" data-testid="form-next" onClick={goNext} loading={stepChecking} loadingText="Checking…">Next</Button>
           )}
         </div>
       </div>

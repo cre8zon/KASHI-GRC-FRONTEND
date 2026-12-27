@@ -43,4 +43,83 @@ export const vendorsApi = {
   // Eligible users for next workflow step (org resolves vendor-side users)
   nextStepEligibleUsers: (instanceId) =>
     api.get(`/v1/workflows/instances/${instanceId}/next-step-eligible-users`),
+
+  // ── Bulk import: register vendors from a spreadsheet (no assessment, no email) ──
+  importTemplate: () => api.get('/v1/vendors/import/template', { responseType: 'blob' }),
+  importPreview: (file) => {
+    const form = new FormData()
+    form.append('file', file)
+    return api.post('/v1/vendors/import/preview', form, {
+      headers: { 'Content-Type': 'multipart/form-data' }, timeout: 120000,
+    })
+  },
+  importVendors: (file) => {
+    const form = new FormData()
+    form.append('file', file)
+    // One transaction per row, and contact users are created on the way — a
+    // few hundred rows on a remote database takes a while.
+    return api.post('/v1/vendors/import', form, {
+      headers: { 'Content-Type': 'multipart/form-data' }, timeout: 300000,
+    })
+  },
+
+  // Start the assessment for registered vendors — runs in the background,
+  // returns { accepted, skipped } at once.
+  startAssessments: (vendorIds) => api.post('/v1/vendors/start-assessments', { vendorIds }),
+
+  // Due / overdue for re-assessment, plus vendors never assessed
+  // The organisation's inherent-risk rubric and each vendor's risk profile under it
+  riskRubric: {
+    get:         () => api.get('/v1/vendors/risk-rubric'),
+    save:        (rubric) => api.put('/v1/vendors/risk-rubric', { rubric }),
+    reset:       () => api.delete('/v1/vendors/risk-rubric'),
+    recalculate: () => api.post('/v1/vendors/risk-rubric/recalculate'),
+  },
+  riskProfile: (vendorId) => api.get(`/v1/vendors/${vendorId}/risk-profile`),
+  saveRiskFactors: (vendorId, factors) => api.put(`/v1/vendors/${vendorId}/risk-factors`, { factors }),
+
+  // Re-assessment: last completed assessment's answers matched to this one
+  previousAnswers: (assessmentId) => api.get(`/v1/assessments/${assessmentId}/previous-answers`),
+
+  // Discovery: third-party apps in use (Google Workspace / Microsoft connectors, or an uploaded list)
+  discovery: {
+    list:      (status) => api.get('/v1/vendors/discovery', { params: { status: status || undefined } }),
+    scan:      () => api.post('/v1/vendors/discovery/scan'),
+    upload:    (file) => {
+      const form = new FormData()
+      form.append('file', file)
+      return api.post('/v1/vendors/discovery/upload', form, { headers: { 'Content-Type': 'multipart/form-data' } })
+    },
+    addVendor: (id) => api.post(`/v1/vendors/discovery/${id}/add-vendor`),
+    decide:    (id, status, vendorId) => api.patch(`/v1/vendors/discovery/${id}`, { status, vendorId }),
+  },
+
+  // Monitoring: breaches, exploited vulnerabilities, certificates — from free public sources
+  monitoring: {
+    forVendor: (vendorId) => api.get(`/v1/vendors/${vendorId}/signals`),
+    open:      () => api.get('/v1/vendors/signals'),
+    decide:    (id, status, note) => api.patch(`/v1/vendors/signals/${id}`, { status, note }),
+    run:       () => api.post('/v1/vendors/monitoring/run'),
+    // The organisation's own ratings subscription (SecurityScorecard / UpGuard).
+    // The key is write-only: reads return only its last four characters.
+    ratingsSettings:     () => api.get('/v1/vendors/ratings-settings'),
+    saveRatingsSettings: (body) => api.put('/v1/vendors/ratings-settings', body),
+    removeRatingsSettings: () => api.delete('/v1/vendors/ratings-settings'),
+    testRatings:         (domain) => api.post('/v1/vendors/ratings-settings/test', { domain: domain || undefined }),
+  },
+
+  // The programme at a glance — review progress by risk, overdue, DPA, owners, certificates
+  overview: () => api.get('/v1/vendors/overview'),
+  // Who suspended or offboarded a vendor, when and why (newest first).
+  statusHistory: (vendorId) => api.get(`/v1/vendors/${vendorId}/status-history`),
+
+  reassessments: (withinDays = 30) => api.get('/v1/vendors/reassessments', { params: { withinDays } }),
+
+  // SOC 2 / ISO 27001 certificates and what the vendor's tier requires
+  certificates: {
+    list:   (vendorId)         => api.get(`/v1/vendors/${vendorId}/certificates`),
+    add:    (vendorId, data)   => api.post(`/v1/vendors/${vendorId}/certificates`, data),
+    remove: (vendorId, certId) => api.delete(`/v1/vendors/${vendorId}/certificates/${certId}`),
+    status: (vendorId)         => api.get(`/v1/vendors/${vendorId}/certificate-status`),
+  },
 }

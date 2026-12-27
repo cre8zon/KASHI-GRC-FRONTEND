@@ -74,6 +74,7 @@ export function InboxRow({ entry, onOpen }) {
 
   return (
     <button
+      data-testid={`inbox-${entry.key}`}
       onClick={() => clickable && onOpen?.(entry)}
       disabled={!clickable}
       className={cn(

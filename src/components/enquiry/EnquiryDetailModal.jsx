@@ -20,6 +20,7 @@ import { tenantsApi } from '../../api/tenants.api'
 import { cn } from '../../lib/cn'
 import { usePermission } from '../../hooks/usePermission'
 import { SiteChatPanel } from './SiteChatPanel'
+import { EmailReplyPanel } from './EmailReplyPanel'
 
 /** Platform permission codes — must match EnquiryService.PERM_* on the server. */
 export const ENQUIRY_PERMS = { VIEW: 'platform:enquiries:view', MANAGE: 'platform:enquiries:manage' }
@@ -123,6 +124,9 @@ export function EnquiryDetailModal({ id, onClose, config }) {
                 </div>
               </div>
               )}
+
+              {/* A chat enquiry is answered in the chat panel above (which emails too). */}
+              {!isChat && canManage && e.email && <EmailReplyPanel enquiry={e} onSent={(fresh) => refresh(fresh)} />}
 
               <div className="grid grid-cols-2 md:grid-cols-4 gap-4 rounded-card border border-border glass-card p-4">
                 {/* Two columns wide, and the address may break anywhere: a long work email has no spaces to wrap at and used to run under Phone. */}

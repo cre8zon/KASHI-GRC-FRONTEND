@@ -123,7 +123,7 @@ api.interceptors.response.use(
     // Suspended account, organisation or vendor: sign out at once and say why.
     // A refresh would be refused the same way, so none is attempted.
     if (httpStatus === 401 && BLOCKED_CODES[code] && store.getState().auth.isAuthenticated && !isAuthEndpoint(url)) {
-      endSession(BLOCKED_CODES[code])
+      endSession(BLOCKED_CODES[code], { detail: error.response?.data?.error?.message || null })
     }
 
     const sessionOver =

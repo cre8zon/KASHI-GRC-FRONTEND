@@ -7,7 +7,7 @@ import { Mail, ArrowRight } from 'lucide-react'
 import { useLoginWithRedirect } from '../../hooks/useAuth'
 import { AuthLayout, AuthHeading } from '../../components/auth/AuthLayout'
 import { TextField, PasswordField, FormAlert, SubmitButton } from '../../components/auth/AuthFields'
-import { consumeSessionEndReason, consumeReturnTo, listPeerSessions, adoptPeerSession, setPostLoginTarget } from '../../lib/session'
+import { consumeSessionEndReason, consumeSessionEndDetail, consumeReturnTo, listPeerSessions, adoptPeerSession, setPostLoginTarget } from '../../lib/session'
 import { parseApiError } from '../../lib/passwordPolicy'
 
 const schema = z.object({
@@ -26,13 +26,15 @@ const REASON_COPY = {
   password_changed:     { tone: 'pass', title: 'Password updated',      body: 'Sign in with your new password.' },
   account_suspended:    { tone: 'fail', title: 'Your account was suspended', body: 'An administrator of your organisation suspended this account. Contact them to restore it.' },
   tenant_suspended:     { tone: 'fail', title: "Your organisation's access is suspended", body: 'Contact Kashiguard support to restore access.' },
-  vendor_suspended:     { tone: 'fail', title: "Your company's access is suspended", body: 'The organisation you work with suspended your company. Contact them to restore it.' },
+  vendor_suspended:     { tone: 'fail', title: "Your company can't sign in", body: 'The organisation you work with has suspended or offboarded your company. Contact them to restore it.' },
 }
 
 export default function LoginPage() {
   const location = useLocation()
   // Read once: these are one-shot notes left by endSession().
   const [reason]   = useState(() => location.state?.reason || consumeSessionEndReason())
+  // The server's explanation (names the vendor and organisation), when it sent one.
+  const [detail]   = useState(() => consumeSessionEndDetail())
   const [returnTo] = useState(() => {
     const from = location.state?.from
     const fromPath = from?.pathname ? from.pathname + (from.search || '') : null
@@ -83,7 +85,7 @@ export default function LoginPage() {
       </AuthHeading>
 
       {notice && !error && (
-        <FormAlert tone={notice.tone} title={notice.title}>{notice.body}</FormAlert>
+        <FormAlert tone={notice.tone} title={notice.title}>{detail || notice.body}</FormAlert>
       )}
 
       {apiErr.form && (
