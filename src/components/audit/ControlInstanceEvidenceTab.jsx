@@ -48,6 +48,8 @@ import { DocumentPreviewDrawer } from '../ui/DocumentPreviewDrawer'
 import { cn }         from '../../lib/cn'
 import { AutomationPayloadView } from './AutomationPayloadView'
 import toast          from 'react-hot-toast'
+import { EvidencePeriodPanel } from './AuditPeriodPanels'
+import { LibraryRequestsPanel } from '../evidence/EvidenceLibraryPanels'
 
 /** Show auditors' test procedures to auditees. Off - see the header comment. */
 const AUDITEE_SEES_TEST_PROCEDURE = false
@@ -504,6 +506,12 @@ export function ControlInstanceEvidenceTab({ controlInstanceId, entity, vc = {} 
         </div>
       )}
 
+      {/* ── Library documents this control asks for (nothing when none are mapped) ── */}
+      <LibraryRequestsPanel controlInstanceId={controlInstanceId} engagementId={entity?.engagementId} isAuditor={isAuditor} />
+
+      {/* ── Is the evidence from the audit period? (nothing when no period is set) ── */}
+      <EvidencePeriodPanel entityType="AUDIT_CONTROL_INSTANCE" entityId={controlInstanceId} />
+
       {/* ── Auditee evidence ── */}
       <Section
         icon={Paperclip}
@@ -525,7 +533,7 @@ export function ControlInstanceEvidenceTab({ controlInstanceId, entity, vc = {} 
       {reused.length > 0 && (
         <Section icon={Link2} label="Reused evidence" badge={reused.length}>
           <p className="text-[10px] text-text-muted -mt-1 mb-2">
-            From controls mapped to the same requirement — counts as this control's evidence, no review needed.
+            From controls mapped to the same requirement — counts as this control's evidence. Library versions and partial matches wait for your review.
           </p>
           <div className="divide-y divide-border/20 -mx-3 -mb-3">
             {reused.map(l => (
@@ -553,6 +561,26 @@ export function ControlInstanceEvidenceTab({ controlInstanceId, entity, vc = {} 
                       <span className="font-mono text-[9px] px-1 py-0.5 rounded bg-status-tag-bg text-status-tag-fg">
                         {l.matchedTagSnapshot}
                       </span>
+                    )}
+                    {/* Library versions and partial matches are reviewed in each engagement. */}
+                    {l.fromLibrary && (
+                      <span className="text-[9px] px-1.5 py-0.5 rounded-full font-medium bg-status-tag-bg text-status-tag-fg">From library</span>
+                    )}
+                    {l.partialMatch && (
+                      <span title="This control's clause is only partly covered by the evidence's common control. It does not count as evidence on its own."
+                        className="text-[9px] px-1.5 py-0.5 rounded-full font-medium bg-status-warn-bg text-status-warn-fg">Partial</span>
+                    )}
+                    {l.status === 'PENDING_REVIEW' && (
+                      canReviewHere ? (
+                        <span className="inline-flex items-center gap-1.5 ml-1">
+                          <button type="button" data-testid={`reused-accept-${l.id}`}
+                            onClick={() => review({ linkId: l.id, action: 'ACCEPT' })}
+                            className="text-[10px] text-status-pass-fg hover:underline">Accept</button>
+                          <button type="button" data-testid={`reused-reject-${l.id}`}
+                            onClick={() => review({ linkId: l.id, action: 'REJECT' })}
+                            className="text-[10px] text-status-fail-fg hover:underline">Reject</button>
+                        </span>
+                      ) : <span className="text-[9px] text-status-warn-fg">Awaiting review</span>
                     )}
                   </div>
                 </div>

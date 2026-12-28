@@ -25,6 +25,9 @@ import { ControlInstancePoliciesTab }    from '../../components/audit/ControlIns
 import { ControlInstanceEvidenceTab }    from '../../components/audit/ControlInstanceEvidenceTab'
 import { ControlFieldworkTab }          from '../../components/audit/ControlFieldworkTab'
 import { TestInstanceEvidenceTab }       from '../../components/audit/TestInstanceEvidenceTab'
+import { EvidenceRequestVersionsTab, EvidenceSuggestionsModal, TestEvidenceRequestsTab } from '../../components/evidence/EvidenceLibraryPanels'
+import { TestAttributesTab } from '../../components/audit/TestRunsPanels'
+import { EngagementMonitoringPanel } from '../../components/audit/MonitoringPanels'
 import { FindingEvidenceTab }            from '../../components/audit/FindingEvidenceTab'
 import { IssueEvidenceTab }              from '../../components/audit/IssueEvidenceTab'
 import { TestInstanceMappedControlsTab } from '../../components/audit/TestInstanceMappedControlsTab'
@@ -50,6 +53,7 @@ import VendorAssessmentsTab  from '../../components/vendor/VendorAssessmentsTab'
 import { VendorImportModal }        from '../../components/vendor/VendorImportModal'
 import { ReassessmentPanel }        from '../../components/vendor/ReassessmentPanel'
 import { VendorStatusBanner }       from '../../components/vendor/VendorStatusBanner'
+import { EngagementPeriodCard }     from '../../components/audit/AuditPeriodPanels'
 import { VendorOverviewBand }       from '../../components/vendor/VendorOverviewBand'
 import { VendorCertificatesPanel, VendorOwnCertificates } from '../../components/vendor/VendorCertificatesPanel'
 import { usePermission }            from '../../hooks/usePermission'
@@ -155,6 +159,7 @@ function VendorInherentRiskTab({ entity }) {
  * toolbar. Rendered as <Comp open onClose />.
  */
 const TOOLBAR_COMPONENTS = {
+  EvidenceSuggestionsModal,
   VendorImportModal,
   VendorRiskRubricModal,
   VendorTiersModal,
@@ -1898,6 +1903,9 @@ function CapabilityTabBody({ tab, bp, id, entity, vc, focusActionItemId }) {
       return <ControlInstanceEvidenceTab controlInstanceId={entity?.id ?? Number(id)} entity={entity} vc={vc} />
     if (bp.entityType === 'AUDIT_TEST_INSTANCE')
       return <TestInstanceEvidenceTab testInstanceId={entity?.id ?? Number(id)} entity={entity} vc={vc} />
+    // Evidence library: the Evidence tab is the document's version history.
+    if (bp.entityType === 'EVIDENCE_REQUEST')
+      return <EvidenceRequestVersionsTab entity={entity} />
     if (bp.entityType === 'AUDIT_FINDING')
       return <FindingEvidenceTab entityId={Number(id)} vc={vc} />
     if (bp.entityType === 'ISSUE')
@@ -3672,6 +3680,14 @@ function ModuleDetailView({ bp, id, entityType, embedded = false, onClose, drawe
         {bp.entityType === 'VENDOR' && entity?.id && (
           <VendorStatusBanner vendorId={entity.id} status={entity.status} />
         )}
+        {/* An audit engagement's period: what the evidence has to cover. */}
+        {bp.entityType === 'AUDIT_ENGAGEMENT' && entity?.id && (
+          <EngagementPeriodCard engagement={entity} vc={vc} />
+        )}
+        {/* Live monitoring: automated checks and drift since conclusion. */}
+        {bp.entityType === 'AUDIT_ENGAGEMENT' && entity?.id && (
+          <EngagementMonitoringPanel engagement={entity} />
+        )}
         {/* Steps ahead whose roles nobody holds — and where their tasks will
             land instead. Gone as soon as every role has someone. */}
         {!embedded && (wfSummary?.instanceId || vc.workflowInstanceId) && (
@@ -4358,6 +4374,14 @@ function CustomTabContent({ tabKey, tabReadOnly = false, detailScreenKey, entity
     return <TemplateSectionsTab templateId={entity?.id} view="controls" />
   }
 
+  // Library test: the evidence-library documents it needs (Ready / Needs document in audits).
+  if (tabKey === 'evidence-requests' && entityType === 'AUDIT_TEST') {
+    return <TestEvidenceRequestsTab entity={entity} />
+  }
+  // Library test: attributes checked on every sample (Round 4).
+  if (tabKey === 'attributes' && entityType === 'AUDIT_TEST') {
+    return <TestAttributesTab entity={entity} />
+  }
   if (tabKey === 'controls' && (entityType === 'AUDIT_TEST' || entityType === 'AUDIT_POLICY')) {
     return (
       <LibraryMappingTab

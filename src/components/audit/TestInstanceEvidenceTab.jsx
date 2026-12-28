@@ -25,6 +25,9 @@ import EvidenceUploader from '../ui/EvidenceUploader'
 import { TestResultEditor } from './TestResultEditor'
 import { cn }         from '../../lib/cn'
 import toast          from 'react-hot-toast'
+import { EvidencePeriodPanel, RunHistoryPanel } from './AuditPeriodPanels'
+import { EvidenceNeededPanel } from '../evidence/EvidenceLibraryPanels'
+import { TestRunsPanel, ReviewSignoffBar } from './TestRunsPanels'
 
 // ── Status badge ──────────────────────────────────────────────────────────────
 const STATUS_CFG = {
@@ -148,6 +151,26 @@ export function TestInstanceEvidenceTab({ testInstanceId, entity, vc = {} }) {
   // permission alone. Undefined (an older payload) keeps the old behaviour.
   const mayWorkHere = entity?.canRecordResult !== false
 
+  const { data: linksData } = useQuery({
+    queryKey: ['test-inst-evidence-links', testInstanceId],
+    queryFn: () => api.get('/v1/evidence/links', {
+      params: { entityType: 'AUDIT_TEST_INSTANCE', entityId: testInstanceId },
+    }),
+    enabled: !!testInstanceId && !isAuditee,
+    staleTime: 30 * 1000,
+  })
+
+  const { mutate: review } = useMutation({
+    mutationFn: ({ linkId, action }) =>
+      api.patch(`/v1/evidence/links/${linkId}/review`, { action }),
+    onSuccess: () => {
+      toast.success('Updated')
+      qc.invalidateQueries({ queryKey: ['test-inst-evidence-links', testInstanceId] })
+    },
+    onError: e => toast.error(e?.message || 'Failed'),
+  })
+
+  // (Placed after the hooks: an early return before them broke the rules of hooks.)
   // Auditees should not see test work papers — these are auditor-internal documents.
   // Show a clear message explaining this is auditor-side content.
   if (isAuditee) {
@@ -164,25 +187,6 @@ export function TestInstanceEvidenceTab({ testInstanceId, entity, vc = {} }) {
       </div>
     )
   }
-
-  const { data: linksData } = useQuery({
-    queryKey: ['test-inst-evidence-links', testInstanceId],
-    queryFn: () => api.get('/v1/evidence/links', {
-      params: { entityType: 'AUDIT_TEST_INSTANCE', entityId: testInstanceId },
-    }),
-    enabled: !!testInstanceId,
-    staleTime: 30 * 1000,
-  })
-
-  const { mutate: review } = useMutation({
-    mutationFn: ({ linkId, action }) =>
-      api.patch(`/v1/evidence/links/${linkId}/review`, { action }),
-    onSuccess: () => {
-      toast.success('Updated')
-      qc.invalidateQueries({ queryKey: ['test-inst-evidence-links', testInstanceId] })
-    },
-    onError: e => toast.error(e?.message || 'Failed'),
-  })
 
   const links     = Array.isArray(linksData) ? linksData : []
   // collectionType now comes through on the link; the old `automationVerified`
@@ -222,6 +226,21 @@ export function TestInstanceEvidenceTab({ testInstanceId, entity, vc = {} }) {
           </div>
         </div>
       </div>
+
+      {/* Reviewer sign-off once the test is concluded */}
+      <ReviewSignoffBar kind="test" entity={entity} vc={vc} />
+
+      {/* Population, random sample, and one run per item (Round 4) */}
+      <TestRunsPanel testInstanceId={testInstanceId} canRecord={canUpload && mayWorkHere} />
+
+      {/* Library documents this test needs: Ready / Needs document */}
+      <EvidenceNeededPanel testInstanceId={testInstanceId} />
+
+      {/* Automated test: every run of its check across the audit period */}
+      <RunHistoryPanel testInstanceId={testInstanceId} test={entity} />
+
+      {/* Is the evidence from the audit period? (nothing when no period is set) */}
+      <EvidencePeriodPanel entityType="AUDIT_TEST_INSTANCE" entityId={testInstanceId} />
 
       {/* Work papers upload */}
       <Section icon={FlaskConical} label="Work papers">

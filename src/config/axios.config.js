@@ -161,6 +161,19 @@ api.interceptors.response.use(
       }
     }
 
+    // Server busy (LoadSheddingFilter): it refused quickly instead of hanging.
+    // Reads are safe to repeat, so retry a GET once after the server's
+    // Retry-After (capped, with jitter so a page full of queries doesn't come
+    // back as one burst). Writes are never retried — the caller decides.
+    if (httpStatus === 503 && code === 'SERVER_BUSY' && !cfg._kashiBusyRetried
+        && (cfg.method || 'get').toLowerCase() === 'get') {
+      cfg._kashiBusyRetried = true
+      const retryAfter = Number(error.response?.headers?.['retry-after']) || 3
+      const waitMs = Math.min(retryAfter, 5) * 1000 + Math.floor(Math.random() * 1000)
+      await new Promise((resolve) => setTimeout(resolve, waitMs))
+      return api(cfg)
+    }
+
     const apiError = error.response?.data?.error
     // Carry the HTTP status through. This used to reject with the API error body
     // alone, so every consumer saw { code, message } and nothing could tell a 403

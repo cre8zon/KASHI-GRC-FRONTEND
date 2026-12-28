@@ -59,6 +59,24 @@ const fetchProgress    = (instanceId) => instanceId
       .then(r => { const d = r?.data?.steps || r?.steps || r?.data || r; return Array.isArray(d) ? d : [] })
       .catch(() => [])
   : Promise.resolve([])
+const fetchAppendix    = (id) => api.get(`/v1/audit/engagements/${id}/evidence-appendix`)
+  .then(r => Array.isArray(r) ? r : [])
+  .catch(() => [])
+const RESULT_WORD = { EFFECTIVE: 'Effective', PARTIALLY_EFFECTIVE: 'Partially effective', INEFFECTIVE: 'Ineffective', NOT_APPLICABLE: 'Not applicable' }
+const fetchRetests     = (id) => api.get(`/v1/audit/engagements/${id}/retests`)
+  .then(r => Array.isArray(r) ? r : [])
+  .catch(() => [])
+
+// Audit period, in words — shown on the report next to the planned dates.
+const PERIOD_KIND = { POINT_IN_TIME: 'Point in time', PERIOD: 'Period', ROLLING: 'Continuous' }
+const periodText = (e, f) => {
+  if (!e?.auditKind) return null
+  if (e.auditKind === 'POINT_IN_TIME') return `${PERIOD_KIND.POINT_IN_TIME} · as of ${f(e.periodEnd)}`
+  if (e.auditKind === 'ROLLING' && !e.periodEnd) return `${PERIOD_KIND.ROLLING} · from ${f(e.periodStart)}`
+  return `${PERIOD_KIND[e.auditKind]} · ${f(e.periodStart)} – ${f(e.periodEnd)}`
+}
+const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;')
+
 const fetchActionItems = (id) =>
   api.get('/v1/action-items', { params: { entityType: 'AUDIT_ENGAGEMENT', entityId: id } })
     .then(r => Array.isArray(r) ? r : (r?.items ?? []))
@@ -90,7 +108,7 @@ const SEVERITY_CFG = {
 }
 
 // ─── PDF Generator ────────────────────────────────────────────────────────────
-async function generatePDF(engagement, controls = [], findings = [], progress = [], actionItems = []) {
+async function generatePDF(engagement, controls = [], findings = [], progress = [], actionItems = [], retests = [], appendix = []) {
   const fmtDate  = (dt) => dt ? new Date(dt).toLocaleDateString('en-GB', { day: 'numeric', month: 'long',  year: 'numeric' }) : '—'
   const fmtShort = (dt) => dt ? new Date(dt).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) : '—'
 
@@ -243,6 +261,7 @@ async function generatePDF(engagement, controls = [], findings = [], progress = 
   <div class="header-pills">
     ${engagement.auditType ? `<span class="pill">${engagement.auditType}</span>` : ''}
     ${engagement.plannedStart ? `<span class="pill">${fmtDate(engagement.plannedStart)} – ${fmtDate(engagement.plannedEnd)}</span>` : ''}
+    ${periodText(engagement, fmtDate) ? `<span class="pill">Audit period: ${periodText(engagement, fmtDate)}</span>` : ''}
     ${engagement.status ? `<span class="pill">${engagement.status}</span>` : ''}
   </div>
 </div>
@@ -272,6 +291,47 @@ ${findings.length > 0 ? `
   <tbody>${findingRows}</tbody>
 </table>
 ` : `<div style="padding:16px 24px;margin:16px 24px;background:var(--rpt-pass-bg);border:1px solid var(--rpt-pass-bd);border-radius:8px;font-size:12px;color:var(--rpt-pass-fg)">✓ No findings recorded for this engagement.</div>`}
+
+${appendix.length > 0 ? `
+<div class="section-label page-break">Appendix — evidence relied on (${appendix.length} controls)</div>
+<table>
+  <thead><tr><th>Control</th><th>Evidence</th><th>Date</th><th>SHA-256</th></tr></thead>
+  <tbody>${appendix.map(a => {
+    const split = (a.designResult || a.operatingResult)
+      ? `<div style="font-size:10px;color:var(--rpt-muted)">Design: ${esc(RESULT_WORD[a.designResult] || '—')} · Operating: ${esc(RESULT_WORD[a.operatingResult] || '—')}</div>` : ''
+    const drift = a.driftNote ? `<div style="font-size:10px;color:var(--rpt-high-bd)">Drift: ${esc(a.driftNote)}${a.driftAckNote ? ' — kept: ' + esc(a.driftAckNote) : ''}</div>` : ''
+    const ev = (a.evidence || [])
+    if (ev.length === 0) return `<tr><td style="padding:8px 14px;border-bottom:1px solid var(--rpt-bg-soft);font-size:11px">${esc(a.controlCode)} ${esc(a.controlName)}${split}${drift}</td><td colspan="3" style="padding:8px 14px;border-bottom:1px solid var(--rpt-bg-soft);font-size:11px;color:var(--rpt-muted)">—</td></tr>`
+    return ev.map((e, i) => `<tr>
+      <td style="padding:8px 14px;border-bottom:1px solid var(--rpt-bg-soft);font-size:11px;vertical-align:top">${i === 0 ? esc(a.controlCode) + ' ' + esc(a.controlName) + split + drift : ''}</td>
+      <td style="padding:8px 14px;border-bottom:1px solid var(--rpt-bg-soft);font-size:11px">${esc(e.fileName || e.title)} <span style="color:var(--rpt-muted)">(${esc(e.kind)}${e.partial ? ', partial' : ''})</span></td>
+      <td style="padding:8px 14px;border-bottom:1px solid var(--rpt-bg-soft);font-size:11px">${e.date ? fmtShort(e.date) : '—'}</td>
+      <td style="padding:8px 14px;border-bottom:1px solid var(--rpt-bg-soft);font-size:9px;font-family:monospace;word-break:break-all">${esc(e.sha256 || '—')}</td>
+    </tr>`).join('')
+  }).join('')}</tbody>
+</table>
+<div style="padding:6px 24px;font-size:10px;color:var(--rpt-muted)">A file's SHA-256 changes if a single byte of it changes, so the files behind this report can be checked against it later.</div>
+` : ''}
+
+${retests.length > 0 ? `
+<div class="section-label">Remediation retests (${retests.length})</div>
+<table>
+  <thead><tr><th>Control</th><th>Retested</th><th style="text-align:center">Outcome</th><th>Notes</th></tr></thead>
+  <tbody>${retests.map((r, i) => {
+    const c = controls.find(x => x.id === r.controlInstanceId) || {}
+    const ok = r.result === 'EFFECTIVE'
+    return `<tr style="background:${i%2===0?'var(--rpt-white)':'var(--rpt-paper)'}">
+      <td style="padding:9px 14px;border-bottom:1px solid var(--rpt-bg-soft);font-size:12px">${esc(c.controlCodeSnapshot || c.controlRef || '')} ${esc(c.controlNameSnapshot || c.name || '')}</td>
+      <td style="padding:9px 14px;border-bottom:1px solid var(--rpt-bg-soft);font-size:11px">${fmtShort(r.retestedAt)}${r.retestedByName ? ` · ${esc(r.retestedByName)}` : ''}</td>
+      <td style="padding:9px 14px;border-bottom:1px solid var(--rpt-bg-soft);text-align:center">
+        <span style="padding:2px 8px;border-radius:4px;font-size:10px;font-weight:700;background:${ok?'var(--rpt-pass-bg)':'var(--rpt-crit-bg)'};color:${ok?'var(--rpt-pass-fg)':'var(--rpt-crit-bd)'}">${ok ? 'Now effective' : 'Still not effective'}</span>
+      </td>
+      <td style="padding:9px 14px;border-bottom:1px solid var(--rpt-bg-soft);font-size:11px;color:var(--rpt-ink)">${esc(r.notes).slice(0, 300)}</td>
+    </tr>`
+  }).join('')}</tbody>
+</table>
+<div style="padding:6px 24px;font-size:10px;color:var(--rpt-muted)">The control results above are as concluded during the audit period; a retest records remediation afterwards and does not change them.</div>
+` : ''}
 
 ${openItems.length > 0 ? `
 <div class="section-label">Open Action Items</div>
@@ -366,7 +426,7 @@ export default function AuditReportPage() {
 
   const handleDownloadPDF = async () => {
     setGeneratingPDF(true)
-    try { await generatePDF(engagement, controls, findings, progress, actionItems) }
+    try { await generatePDF(engagement, controls, findings, progress, actionItems, retests, appendix) }
     catch (e) { console.error('PDF generation failed', e) }
     finally { setGeneratingPDF(false) }
   }
@@ -399,6 +459,18 @@ export default function AuditReportPage() {
   const { data: actionItems = [] } = useQuery({
     queryKey: ['audit-report-actions', id],
     queryFn:  () => fetchActionItems(id),
+    enabled:  !!id,
+  })
+
+  const { data: retests = [] } = useQuery({
+    queryKey: ['audit-report-retests', id],
+    queryFn:  () => fetchRetests(id),
+    enabled:  !!id,
+  })
+
+  const { data: appendix = [] } = useQuery({
+    queryKey: ['audit-report-appendix', id],
+    queryFn:  () => fetchAppendix(id),
     enabled:  !!id,
   })
 
@@ -501,11 +573,12 @@ export default function AuditReportPage() {
               </div>
               <Shield size={40} className="text-brand-ink shrink-0" />
             </div>
-            <div className="mt-5 grid grid-cols-3 gap-4 pt-5 border-t border-border">
+            <div className="mt-5 grid grid-cols-2 sm:grid-cols-4 gap-4 pt-5 border-t border-border">
               {[
                 { label: 'Planned start', value: fmt(engagement.plannedStart), icon: Calendar },
                 { label: 'Planned end',   value: fmt(engagement.plannedEnd),   icon: Calendar },
                 { label: 'Report date',   value: fmt(new Date()),              icon: Clock },
+                ...(periodText(engagement, fmt) ? [{ label: 'Audit period', value: periodText(engagement, fmt), icon: Calendar }] : []),
               ].map(({ label, value, icon: Icon }) => (
                 <div key={label}>
                   <p className="text-[9px] font-semibold text-text-muted uppercase tracking-wider mb-0.5">{label}</p>
@@ -644,6 +717,68 @@ export default function AuditReportPage() {
                   </CollapsibleSection>
                 )
               })}
+            </div>
+          </Section>
+        )}
+
+        {/* 4b. Remediation retests — after the period; the conclusions above stand */}
+        {retests.length > 0 && (
+          <Section id="retests" title="Remediation Retests" icon={CheckCircle2}>
+            <div className="space-y-2">
+              {retests.map(r => {
+                const c = controls.find(x => x.id === r.controlInstanceId) || {}
+                const ok = r.result === 'EFFECTIVE'
+                return (
+                  <div key={r.id} className="px-4 py-2.5 rounded-card bg-surface-overlay border border-border">
+                    <div className="flex items-center justify-between gap-3">
+                      <span className="text-xs font-medium text-text-primary truncate">
+                        {c.controlCodeSnapshot || c.controlRef} {c.controlNameSnapshot || c.name}
+                      </span>
+                      <span className={cn('text-[10px] font-bold px-2 py-0.5 rounded-badge shrink-0',
+                        ok ? 'bg-status-pass-bg text-status-pass-fg' : 'bg-status-fail-bg text-status-fail-fg')}>
+                        {ok ? 'Now effective' : 'Still not effective'}
+                      </span>
+                    </div>
+                    <p className="text-[10px] text-text-muted mt-0.5">
+                      {fmt(r.retestedAt)}{r.retestedByName ? ` · ${r.retestedByName}` : ''}
+                    </p>
+                    {r.notes && <p className="text-[11px] text-text-secondary mt-1 whitespace-pre-wrap">{r.notes}</p>}
+                  </div>
+                )
+              })}
+              <p className="text-[10px] text-text-muted">
+                Control results are as concluded during the audit period; a retest records remediation afterwards and does not change them.
+              </p>
+            </div>
+          </Section>
+        )}
+
+        {/* 4c. Evidence appendix — what each control relied on, with fingerprints */}
+        {appendix.length > 0 && (
+          <Section id="appendix" title="Evidence Appendix" icon={FileText}>
+            <div className="space-y-2">
+              {appendix.map(a => (
+                <div key={a.controlInstanceId} className="px-4 py-2.5 rounded-card bg-surface-overlay border border-border">
+                  <p className="text-xs font-medium text-text-primary">
+                    <span className="font-mono text-[10px] text-text-muted mr-1.5">{a.controlCode}</span>{a.controlName}
+                  </p>
+                  {(a.designResult || a.operatingResult) && (
+                    <p className="text-[10px] text-text-muted mt-0.5">
+                      Design: {RESULT_WORD[a.designResult] || '—'} · Operating: {RESULT_WORD[a.operatingResult] || '—'}
+                    </p>
+                  )}
+                  {a.driftNote && (
+                    <p className="text-[10px] text-status-warn-fg mt-0.5">Drift: {a.driftNote}{a.driftAckNote ? ` — kept: ${a.driftAckNote}` : ''}</p>
+                  )}
+                  {(a.evidence || []).map((e, i) => (
+                    <div key={i} className="mt-1 flex items-center gap-2 text-[11px] text-text-secondary">
+                      <span className="truncate flex-1">{e.fileName || e.title} <span className="text-text-muted">({e.kind}{e.partial ? ', partial' : ''})</span></span>
+                      <span className="text-text-muted shrink-0">{e.date ? fmt(e.date) : '—'}</span>
+                      {e.sha256 && <span className="font-mono text-[9px] text-text-muted shrink-0" title={e.sha256}>{e.sha256.slice(0, 16)}…</span>}
+                    </div>
+                  ))}
+                </div>
+              ))}
             </div>
           </Section>
         )}
