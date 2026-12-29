@@ -25,6 +25,8 @@ const BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8080'
 const REASON_KEY    = 'kashi_session_end_reason'
 const RETURN_KEY    = 'kashi_return_to'
 const BROADCAST_KEY = 'kashi_logout_broadcast'
+// The server's own words for why access ended (which vendor, which organisation).
+const DETAIL_KEY    = 'kashi_session_end_detail'
 
 /** 401 codes that mean "this session is over" (vs. a wrong password etc.). */
 export const SESSION_CODES = new Set(['AUTH_SESSION_EXPIRED', 'AUTH_TOKEN_INVALID', 'AUTH_REQUIRED'])
@@ -255,7 +257,7 @@ let ending = false
  * location in state, so the login page can return the user there. The hard
  * redirect below is only a safety net for a render that never happens.
  */
-export function endSession(reason = 'expired', { broadcast = true } = {}) {
+export function endSession(reason = 'expired', { broadcast = true, detail = null } = {}) {
   if (ending) return
   if (!store.getState().auth.isAuthenticated) return
   ending = true
@@ -271,6 +273,8 @@ export function endSession(reason = 'expired', { broadcast = true } = {}) {
 
   try {
     sessionStorage.setItem(REASON_KEY, reason)
+    if (detail) sessionStorage.setItem(DETAIL_KEY, detail)
+    else sessionStorage.removeItem(DETAIL_KEY)
     const { pathname, search } = window.location
     if (!pathname.startsWith('/auth')) sessionStorage.setItem(RETURN_KEY, pathname + search)
   } catch { /* storage unavailable */ }
@@ -299,6 +303,15 @@ export function consumeSessionEndReason() {
     const r = sessionStorage.getItem(REASON_KEY)
     sessionStorage.removeItem(REASON_KEY)
     return r
+  } catch { return null }
+}
+
+/** Read-and-clear the server's explanation that came with the reason, if any. */
+export function consumeSessionEndDetail() {
+  try {
+    const d = sessionStorage.getItem(DETAIL_KEY)
+    sessionStorage.removeItem(DETAIL_KEY)
+    return d
   } catch { return null }
 }
 

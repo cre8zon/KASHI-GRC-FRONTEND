@@ -785,6 +785,23 @@ export default function UserManagementPage({ side = 'ORGANIZATION', vendorId: ve
 
   const users = (data?.items || []).map(u => ({ ...u, id: u.userId || u.id }))
 
+  // Vendor team: a person whose vendor is suspended or offboarded cannot sign
+  // in, even though their own status says Active. Show that next to them, so
+  // an admin can see why without digging into the vendor.
+  const showVendorState = side === 'VENDOR' && !loggedInVendorId
+  const { data: vendorStateData } = useQuery({
+    queryKey: ['vendors-state', tenantId],
+    queryFn:  () => vendorsApi.list({ take: 500, tenantId }),
+    enabled:  showVendorState,
+    staleTime: 60 * 1000,
+  })
+  const blockedVendors = new Map(
+    (vendorStateData?.items || (Array.isArray(vendorStateData) ? vendorStateData : []))
+      .filter(v => ['SUSPENDED', 'TERMINATED'].includes(String(v.status || '').toUpperCase()))
+      .map(v => [String(v.id ?? v.vendorId), { status: String(v.status).toUpperCase(), name: v.name }])
+  )
+  const vendorBlockOf = (row) => (row.vendorId != null ? blockedVendors.get(String(row.vendorId)) : null) || null
+
   const columns = [
     {
       key: '__avatar', label: '', width: 36, type: 'custom',
@@ -816,14 +833,34 @@ export default function UserManagementPage({ side = 'ORGANIZATION', vendorId: ve
       render: (row) => <RolesCell roles={row.roles || []} />,
     },
     {
-      key: 'status', label: 'Status', sortable: true, width: 90, type: 'custom',
-      render: (row) => (
-        <Badge value={row.status} label={row.status}
-          colorTag={
-            row.status === 'ACTIVE'    ? 'green' :
-            row.status === 'SUSPENDED' ? 'red'   : 'amber'
-          } />
-      ),
+      key: 'status', label: 'Status', sortable: true, width: showVendorState ? 200 : 90, type: 'custom',
+      render: (row) => {
+        // Lead with what is true right now. A person whose own account is
+        // fine but whose vendor is offboarded or suspended cannot sign in, so
+        // that is what the column says first; their own status stays visible
+        // underneath. Their own status is deliberately NOT changed: when the
+        // vendor is reactivated everyone it blocked is back, and nobody looks
+        // as if they were suspended individually.
+        const vb = vendorBlockOf(row)
+        if (vb && row.status === 'ACTIVE') {
+          const offboarded = vb.status === 'TERMINATED'
+          return (
+            <span className="inline-flex flex-col items-start gap-0.5"
+              title={`${vb.name || 'Their vendor'} is ${offboarded ? 'offboarded' : 'suspended'}, so this person cannot sign in. Reactivate the vendor to restore access.`}>
+              <Badge value={vb.status} label={offboarded ? "Can't sign in · vendor offboarded" : "Can't sign in · vendor suspended"}
+                colorTag={offboarded ? 'red' : 'amber'} />
+              <span className="text-[10px] text-text-muted">Account: Active</span>
+            </span>
+          )
+        }
+        return (
+          <Badge value={row.status} label={row.status}
+            colorTag={
+              row.status === 'ACTIVE'    ? 'green' :
+              row.status === 'SUSPENDED' ? 'red'   : 'amber'
+            } />
+        )
+      },
     },
     { key: 'createdAt', label: 'Onboarded', sortable: true, width: 110, type: 'date' },
     {
@@ -841,17 +878,21 @@ export default function UserManagementPage({ side = 'ORGANIZATION', vendorId: ve
               <Shield size={12} />
             </button>
           )}
-          <button onClick={() => setResendTarget(row)} title="Resend invitation"
-            className="h-6 w-6 flex items-center justify-center rounded text-text-muted hover:text-brand-ink hover:bg-brand-500/10 transition-colors">
-            <Send size={12} />
-          </button>
+          {/* Neither an invitation nor a suspension does anything while the
+              vendor itself is offboarded or suspended, so they are not offered. */}
+          {!vendorBlockOf(row) && (
+            <button onClick={() => setResendTarget(row)} title="Resend invitation"
+              className="h-6 w-6 flex items-center justify-center rounded text-text-muted hover:text-brand-ink hover:bg-brand-500/10 transition-colors">
+              <Send size={12} />
+            </button>
+          )}
           {iAmOwner && row.status === 'ACTIVE' && String(row.id) !== String(ownerId) && (
             <button onClick={() => setOwnerTarget(row)} title="Make owner"
               className="h-6 w-6 flex items-center justify-center rounded text-text-muted hover:text-brand-ink hover:bg-brand-500/10 transition-colors">
               <Crown size={12} />
             </button>
           )}
-          {canEdit && row.status === 'ACTIVE'
+          {canEdit && row.status === 'ACTIVE' && !vendorBlockOf(row)
             && String(row.id) !== String(meId)
             && !(ownerId != null && String(row.id) === String(ownerId)) && (
             <button onClick={() => setConfirmSuspend(row)} title="Suspend"

@@ -142,6 +142,21 @@ export default function RestartWorkflowWizard({ vendorId, vendorName, onClose, o
     queryFn:  () => api.get('/v1/workflows', { params: { entityType: 'VENDOR', skip: 0, take: 100 } }),
     staleTime: 5 * 60 * 1000,
   })
+  // The vendor's tier may name a workflow (Tiers & workflows on the vendor
+  // list). Pre-selected, never forced — any active blueprint can still be picked.
+  const { data: suggested } = useQuery({
+    queryKey: ['vendor-suggested-workflow', String(vendorId)],
+    queryFn: () => api.get(`/v1/vendors/${vendorId}/suggested-workflow`),
+    enabled: !!vendorId,
+    staleTime: 60_000,
+    retry: false,
+  })
+  const suggestedId = suggested?.workflowId ?? suggested?.data?.workflowId ?? null
+  const suggestedTier = suggested?.tierName ?? suggested?.data?.tierName ?? null
+  useEffect(() => {
+    if (suggestedId && !workflowId) setWorkflowId(String(suggestedId))
+  }, [suggestedId]) // eslint-disable-line react-hooks/exhaustive-deps
+
   const workflows = useMemo(() => {
     const r = workflowsRaw
     const rows = Array.isArray(r?.items) ? r.items
@@ -270,7 +285,8 @@ export default function RestartWorkflowWizard({ vendorId, vendorName, onClose, o
                     <GitBranch size={12} className="text-text-muted shrink-0" />
                     <span className="flex-1 min-w-0">
                       <span className="block text-xs font-medium text-text-primary truncate">{w.name}</span>
-                      {w.version && <span className="block text-[10px] text-text-muted">v{w.version}</span>}
+                      {w.version && <span className="block text-[10px] text-text-muted">v{w.version}
+                        {String(suggestedId) === String(w.id) && suggestedTier && <> · set for the {suggestedTier} tier</>}</span>}
                     </span>
                   </button>
                 ))}

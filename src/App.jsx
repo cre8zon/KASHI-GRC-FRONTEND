@@ -112,6 +112,7 @@ const AuditEngagementListPage   = lazyPage(() => import('./pages/audit/AuditEnga
 const AuditEngagementDetailPage = lazyPage(() => import('./pages/audit/AuditEngagementDetailPage'))
 const OrgAuditLibraryPage       = lazyPage(() => import('./pages/audit/AuditLibraryPage'))
 const KashiLinkPage             = lazyPage(() => import('./pages/audit/KashiLinkPage'))
+const AuditMonitoringPage       = lazyPage(() => import('./pages/audit/AuditMonitoringPage'))
 const PolicyEditorPage          = lazyPage(() => import('./pages/policies/PolicyEditorPage'))
 
 // Auditor portal
@@ -414,6 +415,7 @@ export default function App() {
             <Route path="/audit/engagements/:id/report"                 element={<AuditReportPage />} />
             <Route path="/audit/library"                                element={<OrgAuditLibraryPage />} />
             <Route path="/audit/kashilink"                              element={<KashiLinkPage />} />
+            <Route path="/audit/monitoring"                             element={<AuditMonitoringPage />} />
             <Route path="/audit/kashilink/:tab"                         element={<KashiLinkPage />} />
             <Route path="/audit/policies/:id/edit"                      element={<PolicyEditorPage />} />
             <Route path="/audit/policies/:id"                           element={<PolicyEditorPage />} />

@@ -179,7 +179,7 @@ export default function TaskDetailPage() {
   const { mutate: actOnTask, isPending: acting } = useTaskAction()
   const { data: navItems = [] } = useNavigation()
 
-  const { data: task, isLoading } = useTaskById(taskId)
+  const { data: task, isLoading, isError, error } = useTaskById(taskId)
   const { data: sections = [] }   = useCompoundTaskProgress(taskId ? Number(taskId) : null)
   const { data: instanceStatus }  = useInstanceStatus(task?.workflowInstanceId)
 
@@ -203,6 +203,13 @@ export default function TaskDetailPage() {
   if (isLoading) return (
     <div className="flex items-center justify-center min-h-screen">
       <Loader2 size={24} className="animate-spin text-text-muted" />
+    </div>
+  )
+
+  // A failed request is not "not found": say what the server said.
+  if (isError) return (
+    <div className="p-8 text-center text-text-muted text-sm">
+      Could not load task #{taskId}: {error?.message || 'the server did not answer'}.
     </div>
   )
 

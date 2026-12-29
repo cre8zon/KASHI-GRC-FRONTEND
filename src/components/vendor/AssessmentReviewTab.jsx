@@ -88,6 +88,7 @@ import {
 } from './vendorShared'
 // The org-side review endpoints live here, not on assessmentsApi.vendor.
 import { reviewApi } from '../../api/review.api'
+import { AiReviewPanel, AiVerdictSuggestion } from './AiReview'
 // Section → reviewer assignment (step 10), shared with the Sections tab so both
 // apply one rule. useTaskAssignableUsers lives there too.
 import { useSectionReviewerAssignment, useTaskAssignableUsers } from './useSectionReviewerAssignment'
@@ -442,7 +443,7 @@ function RemediationPanel({ onCancel, onSubmit, busy }) {
  * `question` may be null (the drawer when closed); every piece is then null.
  */
 function useReviewerControls({
-  question, canEvaluate, viewerId, busy, onVerdict,
+  question, assessmentId, canEvaluate, viewerId, busy, onVerdict,
   remediating, onRequestRemediation,
   canDelegate, assistants, assistantsLoading, assigningReviewer, onAssignReviewer,
   mineOnly, canRemediate,
@@ -509,16 +510,29 @@ function useReviewerControls({
     </>
   )
 
-  const below = remediationOpen ? (
-    <RemediationPanel
-      busy={remediating === qi}
-      onCancel={() => setRemediationOpen(false)}
-      onSubmit={(payload) => {
-        onRequestRemediation(qi, payload)
-        setRemediationOpen(false)
-      }}
-    />
+  // The AI review's suggestion for this answer; "Use" goes through onVerdict,
+  // the same path as the buttons above, so the same checks apply.
+  const suggestion = assessmentId ? (
+    <AiVerdictSuggestion assessmentId={assessmentId} questionInstanceId={qi}
+      current={r.reviewerStatus} canUse={mayEvaluate && busy !== qi}
+      onUse={(verdict) => onVerdict(qi, verdict)} className="mt-1.5" />
   ) : null
+
+  const below = (
+    <>
+      {suggestion}
+      {remediationOpen && (
+        <RemediationPanel
+          busy={remediating === qi}
+          onCancel={() => setRemediationOpen(false)}
+          onSubmit={(payload) => {
+            onRequestRemediation(qi, payload)
+            setRemediationOpen(false)
+          }}
+        />
+      )}
+    </>
+  )
 
   // Delegation to a review assistant — the section's reviewer, on the evaluate
   // step, for questions in their own section.
@@ -553,7 +567,7 @@ function ReviewCard({
   selectable, selected, onToggleSelect, onOpenDrawer,
   ...controlProps
 }) {
-  const slots = useReviewerControls({ question, viewerId, ...controlProps })
+  const slots = useReviewerControls({ question, viewerId, assessmentId, ...controlProps })
   return (
     <QuestionItemCard
       variant="row"
@@ -1319,7 +1333,7 @@ export default function AssessmentReviewTab({
       (s.questions || []).some(q => q.questionInstanceId === drawerQuestionId)) || null
   }, [sections, drawerQuestionId])
   const drawerSlots = useReviewerControls({
-    question: drawerQuestion, viewerId, ...controlPropsFor(drawerSection, drawerQuestion),
+    question: drawerQuestion, viewerId, assessmentId, ...controlPropsFor(drawerSection, drawerQuestion),
   })
 
   if (isLoading) {
@@ -1400,6 +1414,11 @@ export default function AssessmentReviewTab({
       enabled={allQuestionIds.length > 0}
     >
     <div>
+      {/* AI review — renders only for the assessment's reviewers (the server
+          refuses anyone else, and the panel hides itself then). Not in
+          assistant mode's way: an assistant sees suggestions on their own
+          questions through the cards. */}
+      {!isAssistantMode && <AiReviewPanel assessmentId={assessmentId} className="mb-3" />}
       {/* ── MY REVIEW vs ALL REVIEWERS ───────────────────────────────────
           Only rendered for someone who holds assessment.sections.view_all —
           for a reviewer with one assigned section, a toggle offering a view

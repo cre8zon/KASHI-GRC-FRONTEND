@@ -116,7 +116,7 @@ function buildNavUrl(notification) {
     // coarse — it is not allowed to send people to a screen we are retiring.
     case 'ASSESSMENT':            return withCommentTab(`/module/vendor_assessment/${entityId}`)
     case 'TASK':                  return '/workflow/inbox'
-    case 'VENDOR':                return `/tprm/vendors/${entityId}`
+    case 'VENDOR':                return `/module/vendor/${entityId}`
     case 'AUDIT_CONTROL_INSTANCE': return withCommentTab(`/module/audit_control_instance/${entityId}`)
     case 'AUDIT_SECTION_INSTANCE': return `/module/audit_engagement/${entityId}`
     case 'AUDIT_ENGAGEMENT':       return `/module/audit_engagement/${entityId}`

@@ -123,7 +123,7 @@ api.interceptors.response.use(
     // Suspended account, organisation or vendor: sign out at once and say why.
     // A refresh would be refused the same way, so none is attempted.
     if (httpStatus === 401 && BLOCKED_CODES[code] && store.getState().auth.isAuthenticated && !isAuthEndpoint(url)) {
-      endSession(BLOCKED_CODES[code])
+      endSession(BLOCKED_CODES[code], { detail: error.response?.data?.error?.message || null })
     }
 
     const sessionOver =
@@ -159,6 +159,19 @@ api.interceptors.response.use(
       } else {
         endSession(code === 'AUTH_TOKEN_INVALID' ? 'invalid' : 'expired')
       }
+    }
+
+    // Server busy (LoadSheddingFilter): it refused quickly instead of hanging.
+    // Reads are safe to repeat, so retry a GET once after the server's
+    // Retry-After (capped, with jitter so a page full of queries doesn't come
+    // back as one burst). Writes are never retried — the caller decides.
+    if (httpStatus === 503 && code === 'SERVER_BUSY' && !cfg._kashiBusyRetried
+        && (cfg.method || 'get').toLowerCase() === 'get') {
+      cfg._kashiBusyRetried = true
+      const retryAfter = Number(error.response?.headers?.['retry-after']) || 3
+      const waitMs = Math.min(retryAfter, 5) * 1000 + Math.floor(Math.random() * 1000)
+      await new Promise((resolve) => setTimeout(resolve, waitMs))
+      return api(cfg)
     }
 
     const apiError = error.response?.data?.error

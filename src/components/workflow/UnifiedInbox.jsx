@@ -19,6 +19,7 @@
  */
 
 import { useMemo } from 'react'
+import toast from 'react-hot-toast'
 import { useQuery } from '@tanstack/react-query'
 import { useOpenInTab } from '../../hooks/useOpenInTab'
 import { useSelector } from 'react-redux'
@@ -150,6 +151,13 @@ export function UnifiedInbox({ overdueOnly, done, filterTask, filterItem }) {
   // When the entity is already open in another tab, go to that tab rather
   // than pointing the inbox's own tab at a second copy of it.
   const openInTab = useOpenInTab()
+  // Clicking an item with no screen used to do nothing, or open a broken tab.
+  // A task falls back to its own page; anything else says why it can't open.
+  const openEntry = (x) => {
+    if (x.route) return openInTab(x.route)
+    if (x.kind === 'TASK') return openInTab(`/workflow/tasks/${x.id}`)
+    toast.error('This item has no screen linked to it yet. Ask your administrator to set where it opens.')
+  }
   const { isLoading, groups, entries } =
     useInboxEntries({ overdueOnly, done, filterTask, filterItem })
 
@@ -186,7 +194,7 @@ export function UnifiedInbox({ overdueOnly, done, filterTask, filterItem }) {
             <span className="text-[9px] text-text-muted ml-2">{g.items.length}</span>
           </div>
           {g.items.map(e => (
-            <InboxRow key={e.key} entry={e} onOpen={(x) => openInTab(x.route)} />
+            <InboxRow key={e.key} entry={e} onOpen={(x) => openEntry(x)} />
           ))}
         </div>
       ))}

@@ -32,6 +32,7 @@ import { workflowsApi }                      from '../../api/workflows.api'
 import api                                   from '../../config/axios.config'
 import { useSelector }                       from 'react-redux'
 import { selectAuth, selectRoles }           from '../../store/slices/authSlice'
+import { usePermission }                     from '../../hooks/usePermission'
 import toast                                 from 'react-hot-toast'
 import { useComments }                       from '../../hooks/useComments'
 import { CommentFeed }                       from '../../components/comments/CommentFeed'
@@ -110,15 +111,14 @@ const useVendorActionItems = (vendorId) => useQuery({
 // (to render the picker). React Query deduplicates the network request because
 // both calls share the same query key.
 function usePendingTemplateSelection(workflowInstanceId) {
-  const roles      = useSelector(selectRoles)
-  const isOrgAdmin = (roles || []).some(r => {
-    const name = r.name || r.roleName || ''
-    return name === 'ORG_ADMIN' || name === 'ORG_OWNER'
-  })
+  // Permission, not role names: the server gates this on vendor.template_selection
+  // (organisation side), so a renamed or new org role works once it holds the grant.
+  const { hasPermission, isOrg, isSystem } = usePermission()
+  const canSelectTemplate = isSystem() || (isOrg() && hasPermission('vendor.template_selection'))
   const { data: raw, refetch } = useQuery({
     queryKey: ['template-selection', workflowInstanceId],
     queryFn:  () => assessmentsApi.templateSelection.get(workflowInstanceId),
-    enabled:  !!workflowInstanceId && isOrgAdmin,
+    enabled:  !!workflowInstanceId && canSelectTemplate,
     retry:    false,   // 404 (no pending selection) is normal — don't spam retries
   })
   const data               = raw?.data ?? raw

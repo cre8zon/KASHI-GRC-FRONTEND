@@ -64,6 +64,7 @@ import {
   AssignmentFilter, matchesAssignment, assigneesInSections, ASSIGN_ALL,
 } from './vendorShared'
 import { QuestionItemCard } from './QuestionItemCard'
+import { usePreviousAnswers, PreviousAnswersBanner, PreviousAnswerHint } from './PreviousAnswers'
 import { QuestionDrawer } from '../item-panel'
 import { ActionItemsBulkProvider } from '../../hooks/useActionItems'
 
@@ -425,6 +426,23 @@ export default function AssessmentFillTab({
       .filter(Boolean),
     [visibleSections, canBulkAssign])
 
+  // Re-assessment: last completed assessment's answers, offered for reuse.
+  // Only for people who answer here; the server checks each reuse like any answer.
+  const { data: prevAnswers } = usePreviousAnswers(assessmentId, !!standing.hasStanding)
+  const prevByQuestion = useMemo(
+    () => new Map((prevAnswers?.answers || []).map(a => [a.questionInstanceId, a])),
+    [prevAnswers])
+  const reusable = useMemo(() => {
+    if (!standing.hasStanding || !prevByQuestion.size) return []
+    return visibleSections
+      .filter(sec => !sec.submittedAt && !contribSubmitted.has(sec.sectionInstanceId))
+      .flatMap(sec => sec.questions || [])
+      .filter(q => !q.currentResponse)
+      .map(q => prevByQuestion.get(q.questionInstanceId))
+      .filter(a => a?.carriable && a.payload)
+      .map(a => a.payload)
+  }, [visibleSections, contribSubmitted, prevByQuestion, standing.hasStanding])
+
   const save = useMutation({
     mutationFn: (payload) => assessmentsApi.vendor.respond(assessmentId, payload),
     // The shared list, not this one key. Saving an answer can resolve the
@@ -595,6 +613,8 @@ export default function AssessmentFillTab({
         }
       />
 
+      <PreviousAnswersBanner assessmentId={assessmentId} data={prevAnswers} candidates={reusable} />
+
       {visibleSections.map(section => {
         // A submitted section is locked. The exception is a question carrying an
         // open obligation — a revision request — which the server unlocks per
@@ -747,6 +767,7 @@ export default function AssessmentFillTab({
             )}
 
             {open && qs.map(q => (
+              <div key={q.questionInstanceId}>
               <QuestionItemCard
                 key={q.questionInstanceId}
                 variant="row"
@@ -778,6 +799,17 @@ export default function AssessmentFillTab({
                   assign.mutate({ questionInstanceId, userId })}
                 onOpenDrawer={openDrawer}
               />
+              <PreviousAnswerHint
+                prev={prevByQuestion.get(q.questionInstanceId)}
+                answered={!!q.currentResponse}
+                editable={editable}
+                saving={saving === q.questionInstanceId}
+                onUse={(payload) => {
+                  setSaving(payload.questionInstanceId)
+                  save.mutate(payload)
+                }}
+              />
+              </div>
             ))}
           </div>
         )

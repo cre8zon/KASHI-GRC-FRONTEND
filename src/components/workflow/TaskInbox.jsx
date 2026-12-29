@@ -183,8 +183,10 @@ export function TaskInbox({ filterFn, scope } = {}) {
   }
 
   const openTask = (task) => {
-    const route = withTenant(resolveTaskRoute(task, navItems), task, activeTenantId)
-    if (route) openInTab(route)
+    // A task whose step has no screen set used to do nothing at all when
+    // clicked. It opens the task's own page instead, which always works.
+    const route = withTenant(resolveTaskRoute(task, navItems) || `/workflow/tasks/${task.id}`, task, activeTenantId)
+    openInTab(route)
   }
 
   if (isLoading) return (

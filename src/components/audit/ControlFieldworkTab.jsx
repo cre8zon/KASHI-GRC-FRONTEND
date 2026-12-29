@@ -44,6 +44,9 @@ import { TestResultEditor, invalidateFieldwork } from './TestResultEditor'
 import { PolicyReviewEditor, policyResultCfg }   from './PolicyReviewEditor'
 import { cn }           from '../../lib/cn'
 import toast            from 'react-hot-toast'
+import { RetestSection } from './AuditPeriodPanels'
+import { ReviewSignoffBar } from './TestRunsPanels'
+import { DriftBanner, EffectivenessSplit } from './MonitoringPanels'
 
 // ── Result vocabularies ───────────────────────────────────────────────────────
 const TEST_RESULTS = [
@@ -515,6 +518,12 @@ function ConclusionBar({ controlInstanceId, control, tests, canRecord }) {
   const [notes,  setNotes]  = useState(control?.testNotes ?? '')
   const [openNotes, setOpenNotes] = useState(false)
   const [override,  setOverride]  = useState(false)
+  // Why the auditor concludes without the usual support — overriding the
+  // required tests, or concluding without live evidence. Sent as the
+  // override reason and kept on the control. The box also opens when the
+  // server refuses a conclusion for one of those two reasons.
+  const [reason,     setReason]     = useState('')
+  const [needReason, setNeedReason] = useState(null)   // server message that asked for it
 
   useEffect(() => {
     setResult(seed(control))
@@ -526,11 +535,10 @@ function ConclusionBar({ controlInstanceId, control, tests, canRecord }) {
   const required   = tests.filter(t => t.isRequired)
   const outstanding = required.filter(t => !t.testResult || t.testResult === 'NOT_RUN')
 
-  // AuditTestPolicySnapshotService.deriveControlResult() returns null only when a
-  // control has NO required tests — that is the case the manual conclusion exists
-  // for. When required tests DO exist, cascadeDeriveControlResults() recomputes and
-  // saves the control result on every test-result write, so anything recorded here
-  // is overwritten the next time any mapped test is touched.
+  // With required tests the result is derived from them (Exception tests left
+  // out). The auditor can still override; an override that differs from the
+  // tests is flagged resultSetManually on the server and is NOT replaced when a
+  // test later changes. Overriding a failed required test needs a reason.
   const isDerived = required.length > 0
 
   const { mutate: conclude, isPending } = useMutation({
@@ -543,21 +551,31 @@ function ConclusionBar({ controlInstanceId, control, tests, canRecord }) {
         ? (control?.testResult || 'NOT_TESTED')
         : result
       if (!payload) return Promise.reject(new Error('Choose a conclusion first'))
+      const why = reason.trim()
       return api.put(`/v1/audit/control-instances/${controlInstanceId}/test-result`, {
         testResult: payload,
         testNotes:  notes ?? '',
+        ...(why ? { evidenceOverride: true, evidenceOverrideReason: why } : {}),
       })
     },
     onSuccess: () => {
+      setReason(''); setNeedReason(null)
       toast.success('Control conclusion recorded')
       // 'module-entity' is not a key anything reads — the control header and
       // the engagement list never refreshed. Same shared refresh as the rows.
       invalidateFieldwork(qc)
     },
-    onError: e => toast.error(e?.response?.data?.message || 'Could not record the conclusion'),
+    onError: e => {
+      const code = e?.code || e?.response?.data?.error?.code
+      const msg  = e?.response?.data?.error?.message || e?.response?.data?.message || e?.message
+      // Both refusals are answered with a reason, not a dead end.
+      if (['REQUIRED_TEST_FAILED', 'EVIDENCE_REQUIRED', 'EVIDENCE_OUT_OF_PERIOD'].includes(code)) { setNeedReason(msg); return }
+      toast.error(msg || 'Could not record the conclusion')
+    },
   })
 
   if (!canRecord) return null
+  const showReason = (isDerived && override) || !!needReason
 
   return (
     <div className="rounded-card border border-brand-500/25 bg-brand-500/5 px-3 py-2.5">
@@ -624,10 +642,31 @@ function ConclusionBar({ controlInstanceId, control, tests, canRecord }) {
         </div>
       )}
 
+      {showReason && (
+        <div className="mt-2 space-y-1">
+          {needReason && <p className="text-[10px] text-status-warn-fg">{needReason}</p>}
+          <Notes
+            value={reason}
+            onChange={setReason}
+            rows={2}
+            disabled={isPending}
+            placeholder="Reason for this conclusion (required) — e.g. compensating control, failure outside the audit period. Kept on the control and shown in the work paper."
+          />
+        </div>
+      )}
+
       {isDerived && override && (
         <p className="text-[9px] text-status-warn-fg mt-2">
-          This control's result is derived from its required tests. An override is
-          replaced automatically the next time any mapped test result is recorded.
+          This control's result normally comes from its required tests. Your
+          override is kept even if a test result changes later, and the reason is
+          recorded on the control.
+        </p>
+      )}
+
+      {control?.resultSetManually && !override && (
+        <p className="text-[9px] text-status-warn-fg mt-2">
+          Set by the auditor, not by the tests{control?.conclusionOverrideReason ? `: ${control.conclusionOverrideReason}` : '.'}
+          {' '}A test change will not replace it; record a result that matches the tests to go back to automatic.
         </p>
       )}
 
@@ -770,6 +809,17 @@ export function ControlFieldworkTab({ controlInstanceId, entity, vc = {} }) {
         canRecord={canRecord && entity?.canRecordResult !== false
           && (entity?.canRecordResult === true || tests.every(t => t.canRecordResult !== false))}
       />
+
+      {/* Retests after a deficiency was fixed — shown on Ineffective / Partially
+          effective controls, and wherever a retest was already recorded. */}
+      <RetestSection control={entity} canRecord={canRecord && entity?.canRecordResult !== false} />
+
+      {/* Drift since conclusion, and the optional design / operating split */}
+      <DriftBanner control={entity} canRecord={canRecord && entity?.canRecordResult !== false} />
+      <EffectivenessSplit control={entity} canRecord={canRecord && entity?.canRecordResult !== false} />
+
+      {/* Reviewer sign-off — a different person from whoever concluded it */}
+      <ReviewSignoffBar kind="control" entity={entity} vc={vc} />
 
       {/* Tests */}
       {tests.length > 0 && (
